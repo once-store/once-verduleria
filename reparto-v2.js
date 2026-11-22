@@ -1,10 +1,11 @@
 import { supabase, obtenerSesionActual } from './sesion.js'
 
-// Pantalla del repartidor. Lee la lista con `obtener_para_repartir` y marca cada entrega con
-// `marcar_entrega` (la base decide el estado y, en efectivo, pasa el pedido a "pagado" recién al
-// entregar). El cierre del día usa `obtener_entregas_hoy`.
+// Pantalla del repartidor (una sola vista: mapa arriba, lista abajo; el detalle sube como un panel).
+// Lee la lista con `obtener_para_repartir` y marca cada entrega con `marcar_entrega` (la base decide el
+// estado y, en efectivo, pasa el pedido a "pagado" recién al entregar). El cierre usa `obtener_entregas_hoy`.
 const ROLES_OK = ['dueno', 'encargado', 'mostrador']
 const REFRESCO_MS = 15000
+const MOTIVOS = ['No estaba', 'Dirección incorrecta', 'No atendió', 'Rechazó el pedido', 'Otro']
 
 const $ = (id) => document.getElementById(id)
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
@@ -18,18 +19,22 @@ const icono = (id) => `<svg class="i" aria-hidden="true"><use href="#i-${id}"/><
 
 let pedidos = []
 let hoy = null // null = todavía no cargó; [] = sin entregas; 'error' = función no disponible
-let actual = null
-let tab = 'list'
-let ocupado = false
-let sesion = null
-let ultimaCarga = null
-// Mapa (se carga recién al abrir la pestaña Mapa)
 let local = null // { lat, lng } del local, para que el recorrido salga de ahí
 let tokenMapa = null // token público de Mapbox; se lee de la base al entrar, no está en ningún archivo
 let mapaCtl = null
 let mapaEstado = 'sin-iniciar' // 'cargando' | 'ok' | 'error'
 let rutaInfo = null
-let seleccion = null // pedido elegido tocando un marcador
+let seleccion = null
+let detalleId = null
+let firmaSheet = ''
+let ocupado = false
+let sesion = null
+let ultimaCarga = null
+let vista = 'ruta'
+let primeraCarga = true
+let vistos = new Set()
+let nuevos = new Set()
+let focoPrevio = null
 
 // ---------- Datos ----------
 function cobro(p) {
@@ -61,6 +66,13 @@ const enCamino = (p) => p.entrega_estado === 'en_camino'
 const siguiente = () => pedidos.find(enCamino) || pedidos[0] || null
 const lugar = (p) => p.referencia || 'Ubicación en el mapa'
 
+// "8.100", "8100" o "8100,50" -> número (o null si no se entiende)
+function leerMonto(texto) {
+  const limpio = String(texto ?? '').trim().replace(/\s/g, '').replace(/\./g, '').replace(',', '.')
+  if (limpio === '' || !/^\d+(\.\d+)?$/.test(limpio)) return null
+  return Number(limpio)
+}
+
 async function cargar() {
   const { data, error } = await supabase.rpc('obtener_para_repartir')
   if (error) {
@@ -69,10 +81,28 @@ async function cargar() {
   }
   pedidos = Array.isArray(data) ? data : []
   ultimaCarga = new Date()
+  avisarNuevos()
 
   const r = await supabase.rpc('obtener_entregas_hoy')
   hoy = r.error ? 'error' : (Array.isArray(r.data) ? r.data : [])
   return true
+}
+
+// Aviso dentro de la app cuando aparece un pedido que no estaba.
+function avisarNuevos() {
+  const ids = new Set(pedidos.map((p) => p.pedido_id))
+  if (!primeraCarga) {
+    const recien = [...ids].filter((id) => !vistos.has(id))
+    if (recien.length) {
+      recien.forEach((id) => nuevos.add(id))
+      const p = pedidos.find((x) => x.pedido_id === recien[0])
+      toast(recien.length === 1 ? `Pedido nuevo: #${p.numero_corto}` : `${recien.length} pedidos nuevos`)
+      try { if (navigator.vibrate) navigator.vibrate([200, 100, 200]) } catch (e) { /* sin vibración */ }
+    }
+  }
+  vistos = new Set([...vistos, ...ids])
+  nuevos = new Set([...nuevos].filter((id) => ids.has(id)))
+  primeraCarga = false
 }
 
 async function cargarTokenMapa() {
@@ -89,51 +119,15 @@ function hora(d) {
   return d ? d.toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', hour12: false }) : ''
 }
 
-// ---------- Pantallas ----------
-function fila(p, i) {
-  const esSig = p === siguiente()
-  const cobrar = totalCobro(p) > 0
-  const estado = p.entrega_estado === 'no_entregado'
-    ? '<span class="status warn">No se pudo entregar</span>'
-    : cobrar
-      ? `<span class="status cobrar">Cobrar ${esc(money(totalCobro(p)))}</span>`
-      : '<span class="status">Pagado</span>'
-  const productos = (p.items || []).slice(0, 3).map((x) => esc(x.nombre)).join(', ')
-  const mas = (p.items || []).length > 3 ? ` y ${p.items.length - 3} más` : ''
-  return `<button class="order ${esSig ? 'cur' : ''}" data-id="${esc(p.pedido_id)}">
-    <span class="stop ${p.entrega_estado === 'no_entregado' ? 'issue' : ''}">${i + 1}</span>
-    <span class="who"><span class="num">#${esc(p.numero_corto)}${enCamino(p) ? '<span class="chip">En camino</span>' : esSig ? '<span class="chip">Siguiente</span>' : ''}</span>
-      <span class="ref" style="display:-webkit-box">${esc(lugar(p))}</span>
-      <span class="items" style="display:block">${productos}${mas}</span></span>
-    <span class="right">${peso(p.monto_total)}${estado}</span>
-  </button>`
-}
-
-function pintarLista() {
-  const porCobrar = pedidos.reduce((a, p) => a + totalCobro(p), 0)
-  $('screen-list').innerHTML = pedidos.length
-    ? `<div class="strip"><span><b>${pedidos.length}</b> ${pedidos.length === 1 ? 'pedido para entregar' : 'pedidos para entregar'}</span><span>Por cobrar ${peso(porCobrar)}</span></div>
-       <div class="rows">${pedidos.map(fila).join('')}</div>
-       <p class="fresh">Actualizado a las ${esc(hora(ultimaCarga))} · se renueva solo</p>`
-    : `<div class="empty"><b>No hay pedidos para repartir</b>Cuando armes un pedido de WhatsApp con delivery y esté listo para salir, aparece acá. Los pedidos con pago pendiente en efectivo aparecen con el monto a cobrar.</div>
-       <p class="fresh">Actualizado a las ${esc(hora(ultimaCarga))}</p>`
-}
-
-function botonesMapa(p) {
-  const g = mapaGoogle(p)
-  const w = mapaWaze(p)
-  return `<a class="btn ${g ? '' : 'off'}" ${g ? `href="${esc(g)}" target="_blank" rel="noopener"` : 'aria-disabled="true"'}>${icono('ext')}Abrir en Google Maps</a>
-    <a class="btn line ${w ? '' : 'off'}" ${w ? `href="${esc(w)}" target="_blank" rel="noopener"` : 'aria-disabled="true"'}>${icono('ext')}Abrir en Waze</a>`
-}
-
+// ---------- Mapa ----------
 const tokenValido = () => typeof tokenMapa === 'string' && /^pk\./.test(tokenMapa)
 const esOscuro = () => (document.documentElement.dataset.theme
   ? document.documentElement.dataset.theme === 'dark'
   : window.matchMedia('(prefers-color-scheme: dark)').matches)
+const mapaVisible = () => !$('mapa-wrap').classList.contains('oculto')
 
 function avisoMapa(texto) {
   const el = $('mapa-aviso')
-  if (!el) return
   el.textContent = texto
   el.hidden = !texto
 }
@@ -144,15 +138,14 @@ function paradasConMapa() {
 
 function actualizarMapa() {
   if (!mapaCtl) return
-  const elegido = pedidos.find((x) => x.pedido_id === seleccion) || siguiente()
-  mapaCtl.actualizar({ local, paradas: paradasConMapa(), seleccionada: elegido ? elegido.pedido_id : null })
+  mapaCtl.actualizar({ local, paradas: paradasConMapa(), seleccionada: seleccion })
 }
 
 async function asegurarMapa() {
-  if (mapaEstado !== 'sin-iniciar') return
+  if (mapaEstado !== 'sin-iniciar' || !mapaVisible()) return
   if (!tokenValido()) {
     mapaEstado = 'error'
-    avisoMapa('El mapa todavía no está activado. Mientras tanto, usá los botones de Google Maps y Waze.')
+    avisoMapa('El mapa todavía no está activado. Podés usar la lista y los botones de Google Maps y Waze.')
     return
   }
   mapaEstado = 'cargando'
@@ -162,8 +155,8 @@ async function asegurarMapa() {
     mapaCtl = await crearMapa($('mapa'), {
       token: tokenMapa,
       oscuro: esOscuro(),
-      onSeleccionar: (id) => { seleccion = id; pintarSiguiente() },
-      onRuta: (r) => { rutaInfo = r; pintarPanelMapa() },
+      onSeleccionar: (id) => { seleccion = id; pintarLista(); abrirDetalle(id) },
+      onRuta: (r) => { rutaInfo = r; pintarRutaInfo() },
       onError: (m) => toast(m),
     })
     mapaEstado = 'ok'
@@ -171,68 +164,114 @@ async function asegurarMapa() {
     actualizarMapa()
   } catch (e) {
     mapaEstado = 'error'
-    avisoMapa('No se pudo cargar el mapa: ' + e.message + '. Usá los botones de Google Maps y Waze.')
+    avisoMapa('No se pudo cargar el mapa: ' + e.message + '. Podés usar la lista y los botones de Google Maps y Waze.')
   }
 }
 
-function pintarPanelMapa() {
-  const panel = $('mapa-panel')
-  if (!panel) return
-  const p = pedidos.find((x) => x.pedido_id === seleccion) || siguiente()
-  if (!p) {
-    panel.innerHTML = '<div class="empty"><b>Vuelta terminada</b>No quedan pedidos para entregar. Si entra uno nuevo, aparece acá.</div>'
-    return
-  }
+// ---------- Vista principal ----------
+function pintarRutaInfo() {
+  const el = $('ruta-info')
+  if (!rutaInfo || !mapaVisible()) { el.textContent = ''; return }
+  el.textContent = rutaInfo.aprox
+    ? 'Recorrido aproximado: no se pudo trazar por las calles'
+    : `Recorrido completo: ${rutaInfo.km.toLocaleString('es-AR', { maximumFractionDigits: 1 })} km · unos ${Math.max(1, Math.round(rutaInfo.min))} min de manejo`
+}
+
+function fila(p, i) {
+  const esSig = p === siguiente()
+  const cobrar = totalCobro(p) > 0
+  const estado = p.entrega_estado === 'no_entregado'
+    ? `<span class="status warn">No se pudo entregar${p.motivo_no_entrega ? ': ' + esc(p.motivo_no_entrega) : ''}</span>`
+    : cobrar
+      ? `<span class="status cobrar">Cobrar ${esc(money(totalCobro(p)))}</span>`
+      : '<span class="status">Pagado</span>'
+  const productos = (p.items || []).slice(0, 3).map((x) => esc(x.nombre)).join(', ')
+  const mas = (p.items || []).length > 3 ? ` y ${p.items.length - 3} más` : ''
+  const chip = nuevos.has(p.pedido_id) ? '<span class="chip nuevo">Nuevo</span>' : enCamino(p) ? '<span class="chip">En camino</span>' : esSig ? '<span class="chip">Siguiente</span>' : ''
+  return `<button class="order ${esSig ? 'cur' : ''} ${p.pedido_id === seleccion ? 'sel' : ''}" data-id="${esc(p.pedido_id)}">
+    <span class="stop ${p.entrega_estado === 'no_entregado' ? 'issue' : ''}">${i + 1}</span>
+    <span class="who"><span class="num">#${esc(p.numero_corto)}${chip}</span>
+      <span class="ref">${esc(lugar(p))}</span>
+      <span class="items">${productos}${mas}</span></span>
+    <span class="right">${peso(p.monto_total)}${estado}</span>
+  </button>`
+}
+
+function pintarLista() {
+  const porCobrar = pedidos.reduce((a, p) => a + totalCobro(p), 0)
+  $('resumen').innerHTML = pedidos.length
+    ? `<span><b>${pedidos.length}</b> ${pedidos.length === 1 ? 'pedido' : 'pedidos'} · Por cobrar ${peso(porCobrar)}</span><button class="link" id="btn-mapa-toggle">${mapaVisible() ? 'Ocultar mapa' : 'Ver mapa'}</button>`
+    : `<span>Sin pedidos para entregar</span><button class="link" id="btn-mapa-toggle">${mapaVisible() ? 'Ocultar mapa' : 'Ver mapa'}</button>`
+  $('lista').innerHTML = pedidos.length
+    ? pedidos.map(fila).join('')
+    : '<div class="empty"><b>No hay pedidos para repartir</b>Cuando se arme un pedido de WhatsApp con delivery y esté listo para salir, aparece acá y te avisamos.</div>'
   const sinUbicacion = pedidos.length - paradasConMapa().length
-  const info = rutaInfo && !rutaInfo.aprox
-    ? `Recorrido completo: ${rutaInfo.km.toLocaleString('es-AR', { maximumFractionDigits: 1 })} km · unos ${Math.max(1, Math.round(rutaInfo.min))} min de manejo`
-    : rutaInfo && rutaInfo.aprox ? 'Recorrido aproximado: no se pudo trazar por las calles' : ''
-  panel.innerHTML = `
-    ${info ? `<p class="ruta-info">${esc(info)}</p>` : ''}
-    <div class="next-card">
-      <span class="stop" style="background:var(--accent);border-color:var(--accent);color:var(--on-accent)">${pedidos.indexOf(p) + 1}</span>
-      <span class="who"><span class="num">Pedido #${esc(p.numero_corto)}</span><span class="ref" style="display:-webkit-box">${esc(lugar(p))}</span></span>
-      <span class="right">${peso(p.monto_total)}</span>
-    </div>
-    ${totalCobro(p) ? `<div class="cobrar-box"><span>Cobrar al entregar · ${esc(textoCobro(p))}</span>${peso(totalCobro(p))}</div>` : '<div class="paid-box">' + icono('check') + 'Ya está pagado</div>'}
-    <div class="next-actions">
-      ${botonesMapa(p)}
-      <button class="btn line" data-id="${esc(p.pedido_id)}" data-ir="detalle">Ver el pedido</button>
-    </div>
-    ${sinUbicacion ? `<p class="note">${sinUbicacion === 1 ? '1 pedido no tiene ubicación' : sinUbicacion + ' pedidos no tienen ubicación'} y no se ve en el mapa (el cliente escribió la dirección). Está en la lista.</p>` : ''}
-    <p class="note">El orden de las paradas es el de llegada de los pedidos. Tocá un número en el mapa para ver ese pedido.</p>`
+  $('sin-ubicacion').textContent = sinUbicacion
+    ? `${sinUbicacion === 1 ? '1 pedido no tiene ubicación' : sinUbicacion + ' pedidos no tienen ubicación'} y no se ve en el mapa (el cliente escribió la dirección). Está en la lista.`
+    : ''
+  $('actualizado').textContent = `Actualizado a las ${hora(ultimaCarga)} · se renueva solo`
+  pintarRutaInfo()
 }
 
-function pintarSiguiente() {
-  if (!$('mapa-panel')) {
-    $('screen-next').innerHTML = '<div class="mapa-wrap"><div id="mapa" class="mapa" role="region" aria-label="Mapa de la vuelta"></div><div id="mapa-aviso" class="mapa-aviso" hidden></div></div><div id="mapa-panel"></div>'
-    if (mapaEstado === 'error' || mapaEstado === 'cargando') mapaEstado = 'sin-iniciar'
-  }
-  pintarPanelMapa()
-  asegurarMapa()
-  actualizarMapa()
+// ---------- Panel de detalle ----------
+function botonesMapa(p) {
+  const g = mapaGoogle(p)
+  const w = mapaWaze(p)
+  return `<div class="pair">
+    <a class="btn ${g ? '' : 'off'}" ${g ? `href="${esc(g)}" target="_blank" rel="noopener"` : 'aria-disabled="true"'}>${icono('ext')}Google Maps</a>
+    <a class="btn line ${w ? '' : 'off'}" ${w ? `href="${esc(w)}" target="_blank" rel="noopener"` : 'aria-disabled="true"'}>${icono('ext')}Waze</a></div>`
 }
 
-function pintarDetalle() {
-  const p = pedidos.find((x) => x.pedido_id === actual)
-  if (!p) { mostrar('list'); return }
+const firmaDe = (p) => JSON.stringify([p.entrega_estado, p.estado, p.monto_total, p.monto_efectivo, p.monto_transferencia, p.motivo_no_entrega])
+
+function abrirDetalle(id) {
+  detalleId = id
+  nuevos.delete(id)
+  focoPrevio = document.activeElement
+  $('sheet-wrap').classList.add('abierta')
+  pintarSheet()
+  const c = $('sheet').querySelector('.cerrar')
+  if (c) c.focus()
+  pintarLista()
+}
+
+function cerrarDetalle() {
+  detalleId = null
+  $('sheet-wrap').classList.remove('abierta')
+  $('sheet').innerHTML = ''
+  if (focoPrevio && document.body.contains(focoPrevio)) { try { focoPrevio.focus() } catch (e) { /* ya no está */ } }
+  focoPrevio = null
+}
+
+function textoSlide(p, monto) {
+  return totalCobro(p) > 0 && cobro(p).ef > 0
+    ? `Deslizá: cobré ${money(monto)}`
+    : 'Deslizá: entregado'
+}
+
+function pintarSheet() {
+  const p = pedidos.find((x) => x.pedido_id === detalleId)
+  if (!p) { cerrarDetalle(); return }
+  firmaSheet = firmaDe(p)
   const tel = telefonoLimpio(p)
-  const total = totalCobro(p)
+  const c = cobro(p)
+  const total = c.ef + c.tr
   const estadoTxt = enCamino(p) ? 'En camino' : p.entrega_estado === 'no_entregado' ? 'No se pudo entregar la última vez' : 'Todavía no salió'
-  $('screen-detail').innerHTML = `
-    <button class="back" id="volver">${icono('back')}Volver a la lista</button>
-    <div class="head">
+  $('sheet').innerHTML = `
+    <div class="sheet-top">
       <span class="stop ${p.entrega_estado === 'no_entregado' ? 'issue' : ''}">${pedidos.indexOf(p) + 1}</span>
-      <span class="who"><span class="num">#${esc(p.numero_corto)}</span><span class="items" style="display:block">${esc(estadoTxt)}</span></span>
+      <span class="who"><span class="num">#${esc(p.numero_corto)}</span><span class="items">${esc(estadoTxt)}</span></span>
       <span class="right">${peso(p.monto_total)}</span>
+      <button class="cerrar" id="sheet-cerrar" aria-label="Cerrar detalle">${icono('x')}</button>
     </div>
     ${total
       ? `<div class="cobrar-box" style="margin-top:0"><span>Cobrar al entregar · ${esc(textoCobro(p))}</span>${peso(total)}</div>`
       : `<div class="paid-box" style="margin-top:0">${icono('check')}Ya está pagado, no cobres nada</div>`}
+    ${c.ef > 0 ? `<button class="link" id="btn-otro-monto">Cobré otro monto</button>
+      <div class="campo" id="campo-monto" hidden><label for="monto">Monto cobrado en efectivo</label><input id="monto" inputmode="numeric" autocomplete="off" value="${c.ef}"></div>` : ''}
+    ${p.motivo_no_entrega ? `<p class="note" style="margin-top:0">Último intento: ${esc(p.motivo_no_entrega)}</p>` : ''}
     <div class="where">${icono('pin')}<div><b>${esc(lugar(p))}</b><small>La Rioja${num(p.costo_envio) ? ` · envío ${esc(money(p.costo_envio))} incluido` : ''}</small></div></div>
-    <div class="block"><div class="pair" style="margin-top:2px">
-      <a class="btn ${mapaGoogle(p) ? '' : 'off'}" ${mapaGoogle(p) ? `href="${esc(mapaGoogle(p))}" target="_blank" rel="noopener"` : 'aria-disabled="true"'}>${icono('ext')}Maps</a>
-      <a class="btn line ${mapaWaze(p) ? '' : 'off'}" ${mapaWaze(p) ? `href="${esc(mapaWaze(p))}" target="_blank" rel="noopener"` : 'aria-disabled="true"'}>${icono('ext')}Waze</a></div></div>
+    <div class="block">${botonesMapa(p)}</div>
     <div class="block"><h3>${(p.items || []).length === 1 ? '1 producto' : (p.items || []).length + ' productos'}</h3>
       ${(p.items || []).map((x) => `<div class="line-item"><span>${esc(x.nombre)}</span><span>${esc(cant(x))}</span></div>`).join('')}
       ${num(p.costo_envio) ? `<div class="line-item"><span>Envío</span><span>${esc(money(p.costo_envio))}</span></div>` : ''}
@@ -242,63 +281,123 @@ function pintarDetalle() {
       <a class="btn line ${tel ? '' : 'off'}" ${tel ? `href="https://wa.me/549${tel}" target="_blank" rel="noopener"` : 'aria-disabled="true"'}>${icono('chat')}WhatsApp</a>
     </div>
     ${tel ? '' : '<p class="note">Este cliente no dejó un teléfono de contacto. Escribile desde el chat del bot.</p>'}
-    <div class="actionbar">
-      <button class="btn" data-marcar="entregado">${icono('check')}Entregado${total ? ' y cobré ' + esc(money(total)) : ''}</button>
-      <div class="pair">
-        ${enCamino(p) ? '<span></span>' : `<button class="btn line" data-marcar="en_camino">${icono('moto')}Salí</button>`}
-        <button class="btn danger" data-marcar="no_entregado">No estaba</button>
-      </div>
+    <div class="acciones fija" id="acciones">${accionesNormales(p)}</div>`
+  conectarSlide(p)
+}
+
+function accionesNormales(p) {
+  const esperado = cobro(p).ef
+  return `
+    <div class="slide" id="slide"><div class="slide-t" id="slide-t">${esc(textoSlide(p, esperado))}</div>
+      <button class="slide-h" id="slide-h" aria-label="Confirmar entrega. Deslizá hacia la derecha o presioná Enter.">${icono('next')}</button></div>
+    <div class="${enCamino(p) ? '' : 'pair'}">
+      ${enCamino(p) ? '' : `<button class="btn line" data-marcar="en_camino" aria-label="Salí hacia este pedido">${icono('moto')}Salí</button>`}
+      <button class="btn danger" id="btn-no">No pude entregar</button>
     </div>`
 }
 
-function pintarCierre() {
-  if (hoy === 'error') {
-    $('screen-close').innerHTML = '<div class="empty"><b>Resumen del día no disponible</b>No se pudo leer el resumen de hoy. Probá de nuevo en un rato.</div>'
-    return
+function montoActual(p) {
+  const esperado = cobro(p).ef
+  if (esperado <= 0) return undefined
+  const campo = $('monto')
+  if (!campo || $('campo-monto').hidden) return esperado
+  return leerMonto(campo.value) // null si no se entiende
+}
+
+function conectarSlide(p) {
+  const slide = $('slide')
+  if (!slide) return
+  iniciarSlide(slide, () => {
+    const monto = montoActual(p)
+    if (monto === null) {
+      // Monto mal escrito: se deja el campo abierto para corregirlo y el deslizador vuelve al inicio.
+      toast('Escribí el monto cobrado con números, por ejemplo 8100.')
+      slide.classList.remove('bloqueado')
+      slide.querySelector('.slide-h').style.transform = 'translateX(0px)'
+      slide.style.setProperty('--prog', '0')
+      const campo = $('monto')
+      if (campo) campo.focus()
+      return
+    }
+    marcar('entregado', { monto })
+  })
+  const campo = $('monto')
+  if (campo) {
+    campo.addEventListener('input', () => {
+      const m = leerMonto(campo.value)
+      $('slide-t').textContent = m === null ? 'Revisá el monto cobrado' : textoSlide(p, m)
+    })
   }
-  const lista = hoy || []
-  const hechas = lista.filter((e) => e.entrega_estado === 'entregado')
-  const abiertas = lista.filter((e) => e.entrega_estado === 'pendiente' || e.entrega_estado === 'en_camino')
-  const problemas = lista.filter((e) => e.entrega_estado === 'no_entregado')
-  const efectivo = hechas.filter((e) => ['efectivo', 'combinado'].includes(e.metodo_pago)).reduce((a, e) => a + num(e.monto_efectivo), 0)
-  const transf = hechas.filter((e) => String(e.estado).startsWith('pendiente')).reduce((a, e) => a + num(e.monto_transferencia), 0)
-  const parte = hechas.reduce((a, e) => a + num(e.pago_repartidor), 0)
-  $('screen-close').innerHTML = lista.length
-    ? `<dl class="ledger">
-        <div class="key"><dt>Efectivo para entregar en caja</dt><dd>${peso(efectivo)}</dd></div>
-        <div><dt>Entregas hechas</dt><dd>${hechas.length} de ${lista.length}</dd></div>
-        <div><dt>Pendientes</dt><dd>${abiertas.length}</dd></div>
-        <div><dt>Con problema</dt><dd>${problemas.length}</dd></div>
-        <div><dt>Transferencias por confirmar</dt><dd>${peso(transf)}</dd></div>
-        <div><dt>Tu parte de los envíos</dt><dd>${peso(parte)}</dd></div>
-      </dl>
-      <p class="note">El efectivo cobrado se entrega en la caja del local. Las transferencias las confirma el local en el panel.</p>`
-    : '<div class="empty"><b>Todavía no hay entregas hoy</b>Cuando entregues el primer pedido, acá ves el efectivo que tenés que dejar en caja y lo que te corresponde por los envíos.</div>'
 }
 
-const TITULOS = { login: 'Reparto', list: 'Para repartir', next: 'Mapa', detail: 'Entrega', close: 'Cierre del día' }
-
-function mostrar(pantalla) {
-  tab = pantalla
-  document.querySelectorAll('.screen').forEach((s) => s.classList.remove('active'))
-  $('screen-' + pantalla).classList.add('active')
-  document.querySelectorAll('.navbtn').forEach((b) => b.classList.toggle('active', b.dataset.tab === (pantalla === 'detail' ? 'list' : pantalla)))
-  $('title').textContent = TITULOS[pantalla]
-  if (pantalla === 'list') pintarLista()
-  if (pantalla === 'next') pintarSiguiente()
-  if (pantalla === 'detail') pintarDetalle()
-  if (pantalla === 'close') pintarCierre()
-  if (pantalla === 'next' && mapaCtl) setTimeout(() => mapaCtl.redimensionar(), 0)
-  $('main').scrollTop = 0
+// Deslizar para confirmar: evita toques accidentales. También funciona con teclado (Enter o flecha derecha).
+function iniciarSlide(el, alConfirmar) {
+  const h = el.querySelector('.slide-h')
+  let activo = false
+  let inicio = 0
+  let x = 0
+  let max = 0
+  const mover = (nuevoX) => {
+    x = Math.max(0, Math.min(max, nuevoX))
+    h.style.transform = `translateX(${x}px)`
+    el.style.setProperty('--prog', max ? (x / max).toFixed(2) : '0')
+  }
+  h.addEventListener('pointerdown', (e) => {
+    activo = true
+    max = el.clientWidth - h.offsetWidth - 10
+    inicio = e.clientX - x
+    h.style.transition = ''
+    try { h.setPointerCapture(e.pointerId) } catch (err) { /* sin captura */ }
+  })
+  h.addEventListener('pointermove', (e) => { if (activo) mover(e.clientX - inicio) })
+  const soltar = () => {
+    if (!activo) return
+    activo = false
+    if (max && x >= max * 0.9) {
+      mover(max)
+      el.classList.add('bloqueado')
+      alConfirmar()
+    } else {
+      h.style.transition = 'transform .2s'
+      mover(0)
+    }
+  }
+  h.addEventListener('pointerup', soltar)
+  h.addEventListener('pointercancel', soltar)
+  h.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ' || e.key === 'ArrowRight') {
+      e.preventDefault()
+      max = el.clientWidth - h.offsetWidth - 10
+      mover(max)
+      el.classList.add('bloqueado')
+      alConfirmar()
+    }
+  })
 }
 
-function repintar() {
-  const y = $('main').scrollTop
-  if (tab === 'list') pintarLista()
-  else if (tab === 'next') pintarSiguiente()
-  else if (tab === 'detail') pintarDetalle()
-  else if (tab === 'close') pintarCierre()
-  $('main').scrollTop = y
+let motivoElegido = null
+
+function pintarMotivos(p) {
+  motivoElegido = null
+  $('sheet').innerHTML = `
+    <div class="sheet-top">
+      <span class="stop issue">${pedidos.indexOf(p) + 1}</span>
+      <span class="who"><span class="num">#${esc(p.numero_corto)}</span><span class="items">${esc(lugar(p))}</span></span>
+      <button class="cerrar" id="sheet-cerrar" aria-label="Cerrar detalle">${icono('x')}</button>
+    </div>
+    <div class="acciones">
+      <p class="sub">¿Por qué no se pudo entregar?</p>
+      <div class="motivos">${MOTIVOS.map((m) => `<button class="motivo" data-motivo="${esc(m)}" aria-pressed="false">${esc(m)}</button>`).join('')}</div>
+      <div class="campo" id="campo-otro" hidden><label for="otro">Contanos qué pasó</label><input id="otro" maxlength="120" autocomplete="off"></div>
+      <button class="btn danger" id="btn-confirmar-no" disabled>Confirmar: no entregado</button>
+      <button class="link" id="btn-volver-acciones" style="justify-self:start">Volver</button>
+    </div>`
+}
+
+function revisarMotivo() {
+  const otro = $('otro')
+  const listo = motivoElegido && (motivoElegido !== 'Otro' || (otro && otro.value.trim().length >= 3))
+  $('btn-confirmar-no').disabled = !listo
 }
 
 // ---------- Acciones ----------
@@ -308,48 +407,92 @@ function toast(texto) {
   el.textContent = texto
   el.style.display = 'block'
   clearTimeout(temporizadorToast)
-  temporizadorToast = setTimeout(() => { el.style.display = 'none' }, 3200)
+  temporizadorToast = setTimeout(() => { el.style.display = 'none' }, 3500)
 }
 
-async function marcar(estado) {
-  const p = pedidos.find((x) => x.pedido_id === actual)
+async function marcar(estado, extra = {}) {
+  const p = pedidos.find((x) => x.pedido_id === detalleId)
   if (!p || ocupado) return
-  const total = totalCobro(p)
-  if (estado === 'entregado') {
-    const msg = total
-      ? `¿Confirmás que entregaste el pedido #${p.numero_corto} y cobraste ${money(total)}?`
-      : `¿Confirmás que entregaste el pedido #${p.numero_corto}?`
-    if (!window.confirm(msg)) return
-  }
-  if (estado === 'no_entregado' && !window.confirm(`¿Marcar el pedido #${p.numero_corto} como no entregado?`)) return
-
   ocupado = true
-  document.querySelectorAll('[data-marcar]').forEach((b) => { b.disabled = true })
-  const { error } = await supabase.rpc('marcar_entrega', { p_pedido_id: p.pedido_id, p_estado: estado })
+  document.querySelectorAll('[data-marcar], #btn-no, #btn-confirmar-no, .motivo').forEach((b) => { b.disabled = true })
+  const args = { p_pedido_id: p.pedido_id, p_estado: estado }
+  if (extra.motivo) args.p_motivo = extra.motivo
+  if (typeof extra.monto === 'number') args.p_monto_cobrado = extra.monto
+  const { error } = await supabase.rpc('marcar_entrega', args)
   ocupado = false
   if (error) {
     toast('No se pudo guardar: ' + error.message)
-    document.querySelectorAll('[data-marcar]').forEach((b) => { b.disabled = false })
+    pintarSheet()
     return
   }
   if (estado === 'en_camino') toast(`Pedido #${p.numero_corto} en camino. Le avisamos al cliente.`)
-  else if (estado === 'entregado') toast(p.estado === 'pendiente_efectivo' ? `Pedido #${p.numero_corto} entregado y cobrado.` : `Pedido #${p.numero_corto} entregado.`)
+  else if (estado === 'entregado') toast(cobro(p).ef > 0 ? `Pedido #${p.numero_corto} entregado. Cobraste ${money(typeof extra.monto === 'number' ? extra.monto : cobro(p).ef)}.` : `Pedido #${p.numero_corto} entregado.`)
   else toast(`Pedido #${p.numero_corto} marcado como no entregado.`)
   await cargar()
-  if (estado === 'en_camino') mostrar('detail')
-  else mostrar('list')
+  if (estado === 'en_camino') pintarSheet()
+  else cerrarDetalle()
+  repintar()
+}
+
+// ---------- Cierre del día ----------
+function pintarCierre() {
+  if (hoy === 'error') {
+    $('vista-cierre').innerHTML = '<button class="back" id="volver-ruta">' + icono('back') + 'Volver a la ruta</button><div class="empty"><b>Resumen del día no disponible</b>No se pudo leer el resumen de hoy. Probá de nuevo en un rato.</div>'
+    return
+  }
+  const lista = hoy || []
+  const hechas = lista.filter((e) => e.entrega_estado === 'entregado')
+  const abiertas = lista.filter((e) => e.entrega_estado === 'pendiente' || e.entrega_estado === 'en_camino')
+  const problemas = lista.filter((e) => e.entrega_estado === 'no_entregado')
+  const enEfectivo = hechas.filter((e) => ['efectivo', 'combinado'].includes(e.metodo_pago))
+  const esperado = enEfectivo.reduce((a, e) => a + num(e.monto_efectivo), 0)
+  const cobrado = enEfectivo.reduce((a, e) => a + (e.monto_cobrado === null || e.monto_cobrado === undefined ? num(e.monto_efectivo) : num(e.monto_cobrado)), 0)
+  const diferencia = cobrado - esperado
+  const transf = hechas.filter((e) => String(e.estado).startsWith('pendiente')).reduce((a, e) => a + num(e.monto_transferencia), 0)
+  const parte = hechas.reduce((a, e) => a + num(e.pago_repartidor), 0)
+  $('vista-cierre').innerHTML = `<button class="back" id="volver-ruta">${icono('back')}Volver a la ruta</button>` + (lista.length
+    ? `<dl class="ledger">
+        <div class="key"><dt>Efectivo para entregar en caja</dt><dd>${peso(cobrado)}</dd></div>
+        ${diferencia !== 0 ? `<div class="alerta"><dt>Diferencia con lo esperado</dt><dd>${diferencia > 0 ? '+' : '−'}${esc(money(Math.abs(diferencia)))}</dd></div>` : ''}
+        <div><dt>Entregas hechas</dt><dd>${hechas.length} de ${lista.length}</dd></div>
+        <div><dt>Pendientes</dt><dd>${abiertas.length}</dd></div>
+        <div><dt>Con problema</dt><dd>${problemas.length}</dd></div>
+        <div><dt>Transferencias por confirmar</dt><dd>${peso(transf)}</dd></div>
+        <div><dt>Tu parte de los envíos</dt><dd>${peso(parte)}</dd></div>
+      </dl>
+      ${problemas.length ? `<ul class="problemas">${problemas.map((e) => `<li>#${esc(e.numero_corto)} <span>· ${esc(e.motivo_no_entrega || 'sin motivo')}</span></li>`).join('')}</ul>` : ''}
+      <p class="note">El efectivo cobrado se entrega en la caja del local. Las transferencias las confirma el local en el panel.</p>`
+    : '<div class="empty"><b>Todavía no hay entregas hoy</b>Cuando entregues el primer pedido, acá ves el efectivo que tenés que dejar en caja y lo que te corresponde por los envíos.</div>')
+}
+
+// ---------- Navegación ----------
+function mostrarVista(v) {
+  vista = v
+  ;['login', 'ruta', 'cierre'].forEach((n) => $('vista-' + n).classList.toggle('activa', n === v))
+  $('title').textContent = v === 'cierre' ? 'Cierre del día' : 'Reparto'
+  if (v === 'cierre') pintarCierre()
+  if (v === 'ruta') { pintarLista(); if (mapaCtl) setTimeout(() => mapaCtl.redimensionar(), 0) }
+  $('main').scrollTop = 0
+}
+
+function repintar() {
+  const y = $('main').scrollTop
+  if (vista === 'ruta') { pintarLista(); actualizarMapa() }
+  else if (vista === 'cierre') pintarCierre()
+  $('main').scrollTop = y
 }
 
 // ---------- Sesión ----------
 function pantallaLogin(mensaje = '') {
   $('btn-salir').hidden = true
-  $('nav').classList.add('off')
-  $('screen-login').innerHTML = `
+  $('btn-cierre').hidden = true
+  cerrarDetalle()
+  $('vista-login').innerHTML = `
     <div class="login"><h2>Entrar al reparto</h2><p>Usá el mismo correo y contraseña del panel de once.</p>
       <label for="correo">Correo</label><input id="correo" type="email" autocomplete="username" inputmode="email">
       <label for="clave">Contraseña</label><input id="clave" type="password" autocomplete="current-password">
       <button class="btn" id="entrar">Entrar</button><div class="err" id="login-error" role="alert">${esc(mensaje)}</div></div>`
-  mostrar('login')
+  mostrarVista('login')
 }
 
 async function entrar() {
@@ -375,31 +518,65 @@ async function iniciar() {
     return
   }
   $('btn-salir').hidden = false
-  $('nav').classList.remove('off')
+  $('btn-cierre').hidden = false
   await cargarLocal()
   await cargarTokenMapa()
   await cargar()
-  mostrar('list')
+  mostrarVista('ruta')
+  asegurarMapa().then(actualizarMapa)
 }
 
 // ---------- Eventos ----------
 $('app').addEventListener('click', (e) => {
   const t = e.target
   if (t.closest('#entrar')) { entrar(); return }
+  if (t.closest('#sheet-cerrar') || t.closest('#sheet-bd')) { cerrarDetalle(); return }
   const filaEl = t.closest('.order')
-  if (filaEl) { actual = filaEl.dataset.id; mostrar('detail'); return }
-  const ir = t.closest('[data-ir="detalle"]')
-  if (ir) { actual = ir.dataset.id; mostrar('detail'); return }
-  if (t.closest('#volver')) { mostrar('list'); return }
+  if (filaEl) { seleccion = filaEl.dataset.id; abrirDetalle(filaEl.dataset.id); return }
+  if (t.closest('#volver-ruta')) { mostrarVista('ruta'); return }
+  if (t.closest('#btn-mapa-toggle')) {
+    $('mapa-wrap').classList.toggle('oculto')
+    try { localStorage.setItem('reparto_mapa_oculto', mapaVisible() ? '0' : '1') } catch (err) { /* sin almacenamiento */ }
+    pintarLista()
+    if (mapaVisible()) { asegurarMapa().then(() => { if (mapaCtl) { mapaCtl.redimensionar(); actualizarMapa() } }) }
+    return
+  }
   const m = t.closest('[data-marcar]')
   if (m) { marcar(m.dataset.marcar); return }
-  const nav = t.closest('.navbtn')
-  if (nav) { mostrar(nav.dataset.tab) }
+  if (t.closest('#btn-otro-monto')) {
+    const campo = $('campo-monto')
+    campo.hidden = !campo.hidden
+    if (!campo.hidden) $('monto').focus()
+    return
+  }
+  if (t.closest('#btn-no')) { const p = pedidos.find((x) => x.pedido_id === detalleId); if (p) pintarMotivos(p); return }
+  if (t.closest('#btn-volver-acciones')) { pintarSheet(); return }
+  const mot = t.closest('.motivo')
+  if (mot) {
+    motivoElegido = mot.dataset.motivo
+    document.querySelectorAll('.motivo').forEach((b) => b.setAttribute('aria-pressed', b === mot ? 'true' : 'false'))
+    $('campo-otro').hidden = motivoElegido !== 'Otro'
+    if (motivoElegido === 'Otro') $('otro').focus()
+    revisarMotivo()
+    return
+  }
+  if (t.closest('#btn-confirmar-no')) {
+    if (!motivoElegido) return
+    const motivo = motivoElegido === 'Otro' ? 'Otro: ' + $('otro').value.trim() : motivoElegido
+    marcar('no_entregado', { motivo })
+  }
 })
+
+$('app').addEventListener('input', (e) => { if (e.target.id === 'otro') revisarMotivo() })
 
 $('app').addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && e.target.closest('.login')) entrar()
 })
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && detalleId) cerrarDetalle()
+})
+
+$('btn-cierre').addEventListener('click', () => mostrarVista(vista === 'cierre' ? 'ruta' : 'cierre'))
 
 $('btn-salir').addEventListener('click', async () => {
   await supabase.auth.signOut()
@@ -410,19 +587,28 @@ $('btn-salir').addEventListener('click', async () => {
 function iconoTema(oscuro) {
   $('btn-tema').innerHTML = icono(oscuro ? 'sun' : 'moon')
 }
-iconoTema(document.documentElement.dataset.theme === 'dark' || (!document.documentElement.dataset.theme && window.matchMedia('(prefers-color-scheme: dark)').matches))
+iconoTema(esOscuro())
 
 $('btn-tema').addEventListener('click', () => {
   const r = document.documentElement
-  const oscuro = r.dataset.theme ? r.dataset.theme === 'dark' : window.matchMedia('(prefers-color-scheme: dark)').matches
+  const oscuro = esOscuro()
   r.dataset.theme = oscuro ? 'light' : 'dark'
   iconoTema(!oscuro)
   if (mapaCtl) mapaCtl.setOscuro(!oscuro)
 })
 
+try { if (localStorage.getItem('reparto_mapa_oculto') === '1') $('mapa-wrap').classList.add('oculto') } catch (e) { /* sin almacenamiento */ }
+
 setInterval(async () => {
   if (!sesion || ocupado || document.visibilityState !== 'visible') return
-  if (await cargar()) repintar()
+  if (!(await cargar())) return
+  repintar()
+  if (detalleId) {
+    const p = pedidos.find((x) => x.pedido_id === detalleId)
+    const escribiendo = document.activeElement && $('sheet').contains(document.activeElement) && document.activeElement.tagName === 'INPUT'
+    if (!p) { cerrarDetalle(); toast('Ese pedido ya no está en tu lista.') }
+    else if (firmaDe(p) !== firmaSheet && !escribiendo) pintarSheet()
+  }
 }, REFRESCO_MS)
 
 iniciar()
