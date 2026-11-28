@@ -23,7 +23,10 @@
   .rep-acciones { display:flex; gap:8px; flex-wrap:wrap; }
   .rep-aviso { font-size:13px; padding:10px 12px; border-radius:8px; background:#fff6dd; color:#6a5200; margin-bottom:12px; }
   .rep-ayuda { font-size:13px; opacity:.75; margin:0 0 10px; }
-  .rep-check { display:flex; align-items:center; gap:8px; margin:6px 0 12px; font-size:14px; }
+  .rep-check { display:flex !important; flex-direction:row !important; align-items:center; justify-content:flex-start !important; gap:8px; margin:6px 0 14px; font-size:14px; text-align:left; }
+  .rep-check input { width:auto !important; margin:0; }
+  #form-nuevo-repartidor + #rep-error { margin-top:8px; }
+  .hor-lista h4 { margin-top:4px; }
 </style>
 </head>
 <body class="layout-fixed sidebar-expand-lg bg-body-tertiary" data-bs-theme="light">
@@ -91,6 +94,12 @@
             <a href="caja.html" class="nav-link" data-roles="dueno,encargado,mostrador">
               <i class="nav-icon bi bi-cash-coin"></i>
               <p>Caja</p>
+            </a>
+          </li>
+          <li class="nav-item">
+            <a href="repartidores.html" class="nav-link active" data-roles="dueno">
+              <i class="nav-icon bi bi-bicycle"></i>
+              <p>Repartidores</p>
             </a>
           </li>
           <li class="nav-item">
