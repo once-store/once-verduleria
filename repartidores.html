@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#183D2E">
+<title>once · repartidores</title>
+<link rel="preload" href="adminlte.min.css" as="style">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css">
+<link rel="stylesheet" href="adminlte.min.css">
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="once-adminlte-overrides.css">
+<link rel="stylesheet" href="horario.css?v=horario-ui-1">
+<style>
+  .rep-fila { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; padding:12px 0; border-bottom:1px solid var(--borde, #e3e3e3); }
+  .rep-fila:last-child { border-bottom:0; }
+  .rep-datos { flex:1; min-width:180px; }
+  .rep-nombre { font-weight:600; font-size:15px; }
+  .rep-meta { font-size:13px; opacity:.75; margin-top:2px; }
+  .rep-etiqueta { display:inline-block; font-size:12px; padding:2px 8px; border-radius:999px; background:#e8f1ec; color:#183D2E; margin-right:6px; }
+  .rep-etiqueta.turno { background:#183D2E; color:#fff; }
+  .rep-etiqueta.pausado { background:#f1e3e3; color:#7a2323; }
+  .rep-acciones { display:flex; gap:8px; flex-wrap:wrap; }
+  .rep-aviso { font-size:13px; padding:10px 12px; border-radius:8px; background:#fff6dd; color:#6a5200; margin-bottom:12px; }
+  .rep-ayuda { font-size:13px; opacity:.75; margin:0 0 10px; }
+  .rep-check { display:flex; align-items:center; gap:8px; margin:6px 0 12px; font-size:14px; }
+</style>
+</head>
+<body class="layout-fixed sidebar-expand-lg bg-body-tertiary" data-bs-theme="light">
+
+<div id="vista-repartidores" class="app-wrapper oculto">
+
+  <nav class="app-header navbar navbar-expand bg-body">
+    <div class="container-fluid">
+      <ul class="navbar-nav">
+        <li class="nav-item">
+          <a class="nav-link" data-lte-toggle="sidebar" href="#" role="button" aria-label="Mostrar/ocultar menú">
+            <i class="bi bi-list"></i>
+          </a>
+        </li>
+      </ul>
+    </div>
+  </nav>
+
+  <aside class="app-sidebar bg-body-secondary shadow" data-bs-theme="dark">
+    <div class="sidebar-brand">
+      <a href="admin-v2.html" class="brand-link">
+        <span class="brand-text fw-bold">once · panel</span>
+      </a>
+    </div>
+    <div class="sidebar-wrapper">
+      <nav class="mt-2" aria-label="Navegación principal">
+        <ul class="nav sidebar-menu flex-column" data-lte-toggle="treeview" data-accordion="false">
+          <li class="nav-item">
+            <a href="admin-v2.html" class="nav-link">
+              <i class="nav-icon bi bi-speedometer"></i>
+              <p>Panel</p>
+            </a>
+          </li>
+          <li class="nav-item">
+            <a href="armado.html" class="nav-link" data-roles="dueno,encargado,mostrador">
+              <i class="nav-icon bi bi-basket"></i>
+              <p>Pedidos por armar</p>
+            </a>
+          </li>
+          <li class="nav-item">
+            <a href="compras.html" class="nav-link" data-roles="dueno,encargado,mostrador">
+              <i class="nav-icon bi bi-box-seam"></i>
+              <p>Compras y mermas</p>
+            </a>
+          </li>
+          <li class="nav-item">
+            <a href="promociones.html" class="nav-link" data-roles="dueno,encargado,mostrador">
+              <i class="nav-icon bi bi-tags"></i>
+              <p>Promociones</p>
+            </a>
+          </li>
+          <li class="nav-item">
+            <a href="clientes.html" class="nav-link" data-roles="dueno,encargado,mostrador">
+              <i class="nav-icon bi bi-people"></i>
+              <p>Clientes</p>
+            </a>
+          </li>
+          <li class="nav-item">
+            <a href="conversaciones.html" class="nav-link" data-roles="dueno,encargado,mostrador">
+              <i class="nav-icon bi bi-whatsapp"></i>
+              <p>Conversaciones</p>
+            </a>
+          </li>
+          <li class="nav-item">
+            <a href="caja.html" class="nav-link" data-roles="dueno,encargado,mostrador">
+              <i class="nav-icon bi bi-cash-coin"></i>
+              <p>Caja</p>
+            </a>
+          </li>
+          <li class="nav-item">
+            <a href="metricas.html" class="nav-link" data-roles="dueno">
+              <i class="nav-icon bi bi-graph-up"></i>
+              <p>Números</p>
+            </a>
+          </li>
+          <li class="nav-item">
+            <a href="horario.html" class="nav-link" data-roles="dueno">
+              <i class="nav-icon bi bi-clock"></i>
+              <p>Editar horario</p>
+            </a>
+          </li>
+          <li class="nav-item mt-3">
+            <button id="btn-salir" class="nav-link btn btn-link text-start w-100">
+              <i class="nav-icon bi bi-box-arrow-left"></i>
+              <p>Cerrar sesión</p>
+            </button>
+          </li>
+        </ul>
+      </nav>
+    </div>
+  </aside>
+
+  <main class="app-main">
+    <div class="app-content-header">
+      <div class="container-fluid pag-cab">
+        <div>
+          <h3>Repartidores</h3>
+          <p class="pag-descripcion">Cada repartidor entra con su propia cuenta y ve solo sus viajes. Los pedidos de delivery nuevos se reparten solos entre los que estén de turno.</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="app-content">
+      <div class="container-fluid pag-pagina">
+        <div class="hor-grid">
+
+        <section class="pag-seccion hor-agregar">
+          <h4>Agregar repartidor</h4>
+          <p class="rep-ayuda">Primero creá su cuenta en Supabase (Authentication → Add user) con su email y una contraseña. Después escribí acá ese mismo email.</p>
+          <div>
+            <form id="form-nuevo-repartidor" class="form-carga">
+              <label>Nombre
+                <input type="text" id="rep-nombre" required maxlength="60" autocomplete="off">
+              </label>
+              <label>Email de su cuenta
+                <input type="email" id="rep-email" required autocomplete="off">
+              </label>
+              <label>WhatsApp (opcional)
+                <input type="text" id="rep-whatsapp" maxlength="30" autocomplete="off" placeholder="Ej: 3804251981">
+              </label>
+              <label class="rep-check">
+                <input type="checkbox" id="rep-cobra" checked>
+                Cobra por entrega
+              </label>
+              <button type="submit" class="btn-primario btn-ancho">+ Agregar repartidor</button>
+              <p id="rep-error" class="error oculto"></p>
+            </form>
+          </div>
+        </section>
+
+        <section class="pag-seccion hor-lista">
+          <h4>Repartidores cargados</h4>
+          <div id="rep-aviso-sin-turno" class="rep-aviso oculto">Hay viajes sin asignar y no hay nadie de turno. Marcá a alguien de turno y se reparten solos.</div>
+          <div id="lista-repartidores"><p class="muted">Cargando…</p></div>
+        </section>
+
+        </div>
+      </div>
+    </div>
+  </main>
+</div>
+
+<script src="adminlte.min.js"></script>
+<script type="module" src="repartidores.js"></script>
+</body>
+</html>

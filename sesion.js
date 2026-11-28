@@ -101,6 +101,7 @@ export function aplicarVisibilidadSidebarPorRol(rol) {
   // Caja va primero: así queda antes de Finanzas y de Números.
   agregarLinkCaja(rol)
   agregarLinkFinanzas(rol)
+  agregarLinkRepartidores(rol)
   agregarLinkInventario(rol)
   renombrarMercaderia()
 }
@@ -146,6 +147,30 @@ function agregarLinkFinanzas(rol) {
     <a href="finanzas.html" class="nav-link" data-roles="dueno">
       <i class="nav-icon bi bi-bank"></i>
       <p>Finanzas</p>
+    </a>`
+
+  const numeros = menu.querySelector('a[href="metricas.html"]')?.closest('li')
+  const salir = menu.querySelector('#btn-salir')?.closest('li')
+  const referencia = numeros || salir
+  if (referencia) referencia.before(li)
+  else menu.appendChild(li)
+}
+
+/**
+ * La página Repartidores (alta, turnos y pausa) es solo del Dueño. Igual que Finanzas,
+ * el link se agrega acá si la página todavía no lo tiene: queda antes de "Números".
+ */
+function agregarLinkRepartidores(rol) {
+  if (rol !== 'dueno') return
+  const menu = document.querySelector('.sidebar-menu')
+  if (!menu || menu.querySelector('a[href="repartidores.html"]')) return
+
+  const li = document.createElement('li')
+  li.className = 'nav-item'
+  li.innerHTML = `
+    <a href="repartidores.html" class="nav-link" data-roles="dueno">
+      <i class="nav-icon bi bi-bicycle"></i>
+      <p>Repartidores</p>
     </a>`
 
   const numeros = menu.querySelector('a[href="metricas.html"]')?.closest('li')
