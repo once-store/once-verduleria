@@ -204,6 +204,15 @@ async function cargarPendientes() {
     })
   )
 
+  // ¿Cuáles de estos pedidos son de delivery? (tienen una entrega no cancelada)
+  // Si esta consulta falla, simplemente no se muestra la etiqueta; la base igual protege el cobro.
+  const { data: entregasData } = await supabase
+    .from('entregas')
+    .select('pedido_id, estado')
+    .in('pedido_id', data.map(p => p.id))
+    .neq('estado', 'cancelado')
+  const conDelivery = new Set((entregasData || []).map(e => e.pedido_id))
+
   // Antes de redibujar, anotamos qué pedidos tenía abiertos, para no cerrarlos de golpe
   const abiertos = new Set(
     Array.from(listaPendientes.querySelectorAll('details[open]')).map(d => d.dataset.id)
@@ -226,17 +235,24 @@ async function cargarPendientes() {
       </div>`
     }).join('')
 
+    const esDelivery = conDelivery.has(pedido.id)
+    // Delivery pagado en efectivo: lo confirma el repartidor al entregar, no el panel.
+    const loConfirmaElRepartidor = esDelivery && pedido.estado === 'pendiente_efectivo'
+    const botonConfirmar = loConfirmaElRepartidor
+      ? '<p class="muted" style="margin:0 0 8px; font-size:13px;">🛵 Lo confirma el repartidor al entregar.</p>'
+      : `<button class="btn-confirmar" data-id="${pedido.id}">Confirmar</button>`
+
     const fila = document.createElement('div')
     fila.className = 'fila-pendiente-wrap'
     fila.innerHTML = `
       <details class="detalle-pedido" data-id="${pedido.id}" ${abiertos.has(pedido.id) ? 'open' : ''}>
         <summary>
-          <span class="fila-titulo">Pedido #${pedido.numero_corto}</span>
+          <span class="fila-titulo">Pedido #${pedido.numero_corto}${esDelivery ? ' · 🛵 Delivery' : ''}</span>
           <span class="muted">${formatoMoneda(pedido.monto_total)} · ${metodoTexto}</span>
         </summary>
         <div class="detalle-items">${filaItems || '<p class="muted">Sin productos cargados</p>'}</div>
         <div class="acciones-pedido">
-          <button class="btn-confirmar" data-id="${pedido.id}">Confirmar</button>
+          ${botonConfirmar}
           <button class="btn-texto btn-a-cuenta" data-id="${pedido.id}">A cuenta</button>
           <button class="btn-cancelar" data-id="${pedido.id}">Cancelar</button>
         </div>
