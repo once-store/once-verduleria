@@ -29,6 +29,7 @@ let detalleId = null
 let firmaSheet = ''
 let ocupado = false
 let sesion = null
+let repartidor = null // ficha del repartidor, si quien entró es un repartidor (no del equipo)
 let ultimaCarga = null
 let vista = 'ruta'
 let primeraCarga = true
@@ -509,13 +510,25 @@ async function entrar() {
   await iniciar()
 }
 
+async function cargarRepartidor() {
+  const { data, error } = await supabase.from('repartidores').select('id, nombre').eq('activo', true).limit(1)
+  if (error || !data || !data.length) return false
+  repartidor = data[0]
+  return true
+}
+
 async function iniciar() {
   sesion = await obtenerSesionActual({ forzarRecarga: true })
   if (!sesion) { pantallaLogin(); return }
   if (!ROLES_OK.includes(sesion.rol)) {
-    await supabase.auth.signOut()
-    pantallaLogin('Tu usuario no tiene permiso para repartir.')
-    return
+    // Un repartidor entra con su propia cuenta: no tiene rol de equipo, pero tiene su ficha en "repartidores".
+    // La base solo le muestra SU ficha y SUS viajes.
+    const esRepartidor = !sesion.rol && await cargarRepartidor()
+    if (!esRepartidor) {
+      await supabase.auth.signOut()
+      pantallaLogin('Tu usuario no tiene permiso para repartir.')
+      return
+    }
   }
   $('btn-salir').hidden = false
   $('btn-cierre').hidden = false
@@ -581,6 +594,7 @@ $('btn-cierre').addEventListener('click', () => mostrarVista(vista === 'cierre' 
 $('btn-salir').addEventListener('click', async () => {
   await supabase.auth.signOut()
   sesion = null
+  repartidor = null
   pantallaLogin()
 })
 
