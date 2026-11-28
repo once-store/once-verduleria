@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#183D2E">
+<title>once · viajes</title>
+<link rel="preload" href="adminlte.min.css" as="style">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css">
+<link rel="stylesheet" href="adminlte.min.css">
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="once-adminlte-overrides.css">
+<link rel="stylesheet" href="horario.css?v=horario-ui-1">
+<style>
+  #viajes-mapa { height: 440px; border-radius: 12px; overflow: hidden; background: #e9ecea; position: relative; }
+  .vj-mapa-aviso { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; padding:20px; text-align:center; font-size:14px; opacity:.8; }
+  .vj-resumen { display:flex; flex-wrap:wrap; gap:8px 18px; font-size:14px; margin:0 0 12px; }
+  .vj-resumen strong { font-weight:700; }
+  .vj-resumen .vj-hora { margin-left:auto; opacity:.65; }
+  .vj-grupo { margin-top:18px; }
+  .vj-grupo-cab { display:flex; align-items:center; gap:8px; font-weight:700; font-size:15px; margin-bottom:6px; }
+  .vj-punto { width:12px; height:12px; border-radius:50%; flex:none; }
+  .vj-grupo-cab .vj-sub { font-weight:400; font-size:13px; opacity:.7; }
+  .vj-fila { display:flex; align-items:center; gap:12px; padding:10px 8px; border-bottom:1px solid var(--borde, #e3e3e3); cursor:pointer; border-radius:8px; }
+  .vj-fila:hover, .vj-fila.sel { background:rgba(24,61,46,.07); }
+  .vj-num { width:28px; height:28px; border-radius:50%; color:#fff; font-weight:700; font-size:13px; display:flex; align-items:center; justify-content:center; flex:none; }
+  .vj-datos { flex:1; min-width:0; }
+  .vj-linea1 { font-weight:600; font-size:14px; }
+  .vj-linea2 { font-size:13px; opacity:.75; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .vj-estado { font-size:12px; padding:2px 8px; border-radius:999px; background:#e8f1ec; color:#183D2E; white-space:nowrap; }
+  .vj-estado.camino { background:#fff1d6; color:#7a4a00; }
+  .vj-estado.no { background:#f1e3e3; color:#7a2323; }
+  .vj-monto { font-size:13px; font-weight:600; white-space:nowrap; }
+  .vj-pin { width:30px; height:30px; border-radius:50%; color:#fff; font-weight:700; font-size:13px; display:flex; align-items:center; justify-content:center; border:2px solid #fff; box-shadow:0 1px 4px rgba(0,0,0,.4); cursor:pointer; }
+  .vj-pin.sel { box-shadow:0 0 0 4px rgba(0,0,0,.4); }
+  .vj-pin-local { width:30px; height:30px; border-radius:8px; background:#183D2E; color:#fff; display:flex; align-items:center; justify-content:center; border:2px solid #fff; box-shadow:0 1px 4px rgba(0,0,0,.4); font-size:15px; }
+  .vj-nota { font-size:12px; opacity:.65; margin-top:14px; }
+</style>
+</head>
+<body class="layout-fixed sidebar-expand-lg bg-body-tertiary" data-bs-theme="light">
+
+<div id="vista-viajes" class="app-wrapper oculto">
+
+  <nav class="app-header navbar navbar-expand bg-body">
+    <div class="container-fluid">
+      <ul class="navbar-nav">
+        <li class="nav-item">
+          <a class="nav-link" data-lte-toggle="sidebar" href="#" role="button" aria-label="Mostrar/ocultar menú">
+            <i class="bi bi-list"></i>
+          </a>
+        </li>
+      </ul>
+    </div>
+  </nav>
+
+  <aside class="app-sidebar bg-body-secondary shadow" data-bs-theme="dark">
+    <div class="sidebar-brand">
+      <a href="admin-v2.html" class="brand-link">
+        <span class="brand-text fw-bold">once · panel</span>
+      </a>
+    </div>
+    <div class="sidebar-wrapper">
+      <nav class="mt-2" aria-label="Navegación principal">
+        <ul class="nav sidebar-menu flex-column" data-lte-toggle="treeview" data-accordion="false">
+          <li class="nav-item">
+            <a href="admin-v2.html" class="nav-link">
+              <i class="nav-icon bi bi-speedometer"></i>
+              <p>Panel</p>
+            </a>
+          </li>
+          <li class="nav-item">
+            <a href="armado.html" class="nav-link" data-roles="dueno,encargado,mostrador">
+              <i class="nav-icon bi bi-basket"></i>
+              <p>Pedidos por armar</p>
+            </a>
+          </li>
+          <li class="nav-item">
+            <a href="compras.html" class="nav-link" data-roles="dueno,encargado,mostrador">
+              <i class="nav-icon bi bi-box-seam"></i>
+              <p>Compras y mermas</p>
+            </a>
+          </li>
+          <li class="nav-item">
+            <a href="promociones.html" class="nav-link" data-roles="dueno,encargado,mostrador">
+              <i class="nav-icon bi bi-tags"></i>
+              <p>Promociones</p>
+            </a>
+          </li>
+          <li class="nav-item">
+            <a href="clientes.html" class="nav-link" data-roles="dueno,encargado,mostrador">
+              <i class="nav-icon bi bi-people"></i>
+              <p>Clientes</p>
+            </a>
+          </li>
+          <li class="nav-item">
+            <a href="conversaciones.html" class="nav-link" data-roles="dueno,encargado,mostrador">
+              <i class="nav-icon bi bi-whatsapp"></i>
+              <p>Conversaciones</p>
+            </a>
+          </li>
+          <li class="nav-item">
+            <a href="caja.html" class="nav-link" data-roles="dueno,encargado,mostrador">
+              <i class="nav-icon bi bi-cash-coin"></i>
+              <p>Caja</p>
+            </a>
+          </li>
+          <li class="nav-item">
+            <a href="metricas.html" class="nav-link" data-roles="dueno">
+              <i class="nav-icon bi bi-graph-up"></i>
+              <p>Números</p>
+            </a>
+          </li>
+          <li class="nav-item">
+            <a href="horario.html" class="nav-link" data-roles="dueno">
+              <i class="nav-icon bi bi-clock"></i>
+              <p>Editar horario</p>
+            </a>
+          </li>
+          <li class="nav-item mt-3">
+            <button id="btn-salir" class="nav-link btn btn-link text-start w-100">
+              <i class="nav-icon bi bi-box-arrow-left"></i>
+              <p>Cerrar sesión</p>
+            </button>
+          </li>
+        </ul>
+      </nav>
+    </div>
+  </aside>
+
+  <main class="app-main">
+    <div class="app-content-header">
+      <div class="container-fluid pag-cab">
+        <div>
+          <h3>Viajes</h3>
+          <p class="pag-descripcion">Los viajes de delivery que están activos ahora, un color por repartidor. Se actualiza solo cada 15 segundos.</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="app-content">
+      <div class="container-fluid pag-pagina">
+
+        <section class="pag-seccion">
+          <div id="viajes-resumen" class="vj-resumen"><span class="muted">Cargando…</span></div>
+          <div id="viajes-mapa"><div class="vj-mapa-aviso" id="viajes-mapa-aviso">Cargando mapa…</div></div>
+          <p class="vj-nota">Las paradas se numeran por orden de llegada del pedido. La línea es el recorrido por calles desde el local, en ese orden.</p>
+        </section>
+
+        <section class="pag-seccion">
+          <h4>Por repartidor</h4>
+          <div id="viajes-lista"><p class="muted">Cargando…</p></div>
+        </section>
+
+      </div>
+    </div>
+  </main>
+</div>
+
+<script src="adminlte.min.js"></script>
+<script type="module" src="viajes.js"></script>
+</body>
+</html>

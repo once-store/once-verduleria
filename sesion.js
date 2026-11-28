@@ -100,6 +100,7 @@ export function aplicarVisibilidadSidebarPorRol(rol) {
   })
   // Caja va primero: así queda antes de Finanzas y de Números.
   agregarLinkCaja(rol)
+  agregarLinkViajes(rol)
   agregarLinkFinanzas(rol)
   agregarLinkRepartidores(rol)
   agregarLinkInventario(rol)
@@ -156,6 +157,36 @@ function agregarLinkFinanzas(rol) {
   else menu.appendChild(li)
 }
 
+/** true si la página abierta es la del link (para dejarlo resaltado en el menú). */
+function esPaginaActual(href) {
+  return window.location.pathname.split('/').pop() === href
+}
+
+/**
+ * La página Viajes (mapa y lista de los viajes de delivery activos) la usan Dueño, Encargado
+ * y Mostrador. Igual que Caja, el link se agrega acá si la página todavía no lo tiene: queda
+ * antes de "Números".
+ */
+function agregarLinkViajes(rol) {
+  if (!['dueno', 'encargado', 'mostrador'].includes(rol)) return
+  const menu = document.querySelector('.sidebar-menu')
+  if (!menu || menu.querySelector('a[href="viajes.html"]')) return
+
+  const li = document.createElement('li')
+  li.className = 'nav-item'
+  li.innerHTML = `
+    <a href="viajes.html" class="nav-link${esPaginaActual('viajes.html') ? ' active' : ''}" data-roles="dueno,encargado,mostrador">
+      <i class="nav-icon bi bi-geo-alt"></i>
+      <p>Viajes</p>
+    </a>`
+
+  const numeros = menu.querySelector('a[href="metricas.html"]')?.closest('li')
+  const salir = menu.querySelector('#btn-salir')?.closest('li')
+  const referencia = numeros || salir
+  if (referencia) referencia.before(li)
+  else menu.appendChild(li)
+}
+
 /**
  * La página Repartidores (alta, turnos y pausa) es solo del Dueño. Igual que Finanzas,
  * el link se agrega acá si la página todavía no lo tiene: queda antes de "Números".
@@ -168,7 +199,7 @@ function agregarLinkRepartidores(rol) {
   const li = document.createElement('li')
   li.className = 'nav-item'
   li.innerHTML = `
-    <a href="repartidores.html" class="nav-link" data-roles="dueno">
+    <a href="repartidores.html" class="nav-link${esPaginaActual('repartidores.html') ? ' active' : ''}" data-roles="dueno">
       <i class="nav-icon bi bi-bicycle"></i>
       <p>Repartidores</p>
     </a>`
