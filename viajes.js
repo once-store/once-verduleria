@@ -24,6 +24,8 @@ let tokenMapa = null
 let reps = []
 let pedidos = []
 let entregadosHoy = null
+let ubicaciones = []
+const pinesRep = new Map() // repartidor_id -> marcador del punto que se mueve
 let seleccion = null
 let ultimaCarga = null
 
@@ -56,7 +58,7 @@ $('btn-salir').addEventListener('click', async () => {
 async function iniciar() {
   await Promise.all([cargarLocal(), cargarToken()])
   await refrescar()
-  intervalo = setInterval(() => { if (document.visibilityState === 'visible') refrescar() }, 15000)
+  intervalo = setInterval(() => { if (document.visibilityState === 'visible') refrescar() }, 10000)
 }
 
 // ---------- Utilidades ----------
@@ -81,10 +83,11 @@ async function cargarToken() {
 }
 
 async function refrescar() {
-  const [p, r, h] = await Promise.all([
+  const [p, r, h, u] = await Promise.all([
     supabase.rpc('obtener_para_repartir'),
     supabase.from('repartidores').select('id, nombre, activo, de_turno').order('nombre', { ascending: true }),
-    supabase.rpc('obtener_entregas_hoy')
+    supabase.rpc('obtener_entregas_hoy'),
+    supabase.rpc('obtener_ubicaciones')
   ])
   if (p.error) {
     console.error(p.error)
@@ -93,6 +96,7 @@ async function refrescar() {
   }
   pedidos = Array.isArray(p.data) ? p.data : []
   reps = r.error ? [] : (r.data || [])
+  ubicaciones = u.error || !Array.isArray(u.data) ? [] : u.data
   entregadosHoy = h.error || !Array.isArray(h.data) ? null : h.data.filter((x) => x.entrega_estado === 'entregado').length
   ultimaCarga = new Date()
 
@@ -130,6 +134,13 @@ function ordenar(lista) {
 
 const tieneCoord = (p) => Number.isFinite(p.lat) && Number.isFinite(p.lng)
 
+const ubicacionDe = (repId) => ubicaciones.find((u) => u.repartidor_id === repId) || null
+function haceTexto(seg) {
+  if (seg < 45) return 'ahora'
+  if (seg < 3600) return `hace ${Math.max(1, Math.round(seg / 60))} min`
+  return 'hace más de 1 h'
+}
+
 // ---------- Resumen y lista ----------
 function pintarResumen(grupos) {
   const activos = pedidos.length
@@ -151,7 +162,10 @@ function pintarLista(grupos) {
   $('viajes-lista').innerHTML = grupos.map((g) => {
     const nombre = g.rep ? esc(g.rep.nombre) : 'Sin asignar'
     const n = g.paradas.length
-    const sub = [g.rep && g.rep.de_turno ? 'De turno' : '', `${n} viaje${n === 1 ? '' : 's'}`].filter(Boolean).join(' · ')
+    const enRuta = g.paradas.some((p) => p.entrega_estado === 'en_camino')
+    const ub = g.rep ? ubicacionDe(g.rep.id) : null
+    const textoUbic = !enRuta || !g.rep ? '' : ub ? `Ubicación: ${haceTexto(ub.segundos)}` : 'Sin ubicación'
+    const sub = [g.rep && g.rep.de_turno ? 'De turno' : '', `${n} viaje${n === 1 ? '' : 's'}`, textoUbic].filter(Boolean).join(' · ')
     const filas = g.paradas.length
       ? g.paradas.map((p) => {
           const est = ESTADOS[p.entrega_estado] || { texto: esc(p.entrega_estado), clase: '' }
@@ -309,6 +323,38 @@ function actualizarMapa(grupos) {
     if (!cacheRutas.has(clave) && !pidiendo.has(clave)) pedirRuta(clave, pts, g.color)
   }
   pintarRutas(grupos)
+  pintarRepartidores(grupos)
+}
+
+// Un punto por repartidor con ubicación reciente. Si hace más de 3 minutos que no manda, se ve apagado.
+function pintarRepartidores(grupos) {
+  if (!mapa || !mapaListo) return
+  const gl = window.mapboxgl
+  const vigentes = new Set()
+  for (const u of ubicaciones) {
+    const g = grupos.find((x) => x.clave === u.repartidor_id)
+    const lat = Number(u.lat)
+    const lng = Number(u.lng)
+    if (!g || !Number.isFinite(lat) || !Number.isFinite(lng)) continue
+    vigentes.add(u.repartidor_id)
+    let marcador = pinesRep.get(u.repartidor_id)
+    if (!marcador) {
+      const el = document.createElement('div')
+      el.className = 'vj-moto'
+      el.innerHTML = '<i class="bi bi-bicycle"></i><span class="vj-moto-nombre"></span>'
+      marcador = new gl.Marker({ element: el, anchor: 'center' }).setLngLat([lng, lat]).addTo(mapa)
+      pinesRep.set(u.repartidor_id, marcador)
+    }
+    const el = marcador.getElement()
+    el.style.background = g.color
+    el.classList.toggle('vieja', u.segundos > 180)
+    el.querySelector('.vj-moto-nombre').textContent = `${g.rep.nombre} · ${haceTexto(u.segundos)}`
+    el.title = `${g.rep.nombre}: ${haceTexto(u.segundos)}`
+    marcador.setLngLat([lng, lat])
+  }
+  for (const [id, marcador] of pinesRep) {
+    if (!vigentes.has(id)) { marcador.remove(); pinesRep.delete(id) }
+  }
 }
 
 function pintarRutas(grupos) {

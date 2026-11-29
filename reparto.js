@@ -82,6 +82,7 @@ async function cargar() {
   }
   pedidos = Array.isArray(data) ? data : []
   ultimaCarga = new Date()
+  gestionarUbicacion()
   avisarNuevos()
 
   const r = await supabase.rpc('obtener_entregas_hoy')
@@ -483,6 +484,108 @@ function repintar() {
   $('main').scrollTop = y
 }
 
+// ---------- Ubicación en vivo (solo cuentas de repartidor) ----------
+// Mientras hay un viaje "en camino", el celular le manda su posición al local cada ~10 segundos.
+// El local ve una sola posición por repartidor (la última), y solo mientras dura el viaje.
+// Hace falta tener la pantalla encendida y esta página abierta: el navegador no deja seguir en segundo plano.
+const UBICACION_CADA_MS = 10000
+const REINTENTO_BLOQUEO_MS = 60000
+let vigilanteId = null
+let ultimoEnvio = 0
+let reintentarDesde = 0
+let ubicacionEstado = 'apagada' // apagada | buscando | activa | denegada
+let wakeLock = null
+
+function pintarEstadoUbicacion() {
+  let el = document.getElementById('ubic-estado')
+  if (ubicacionEstado === 'apagada') { if (el) el.remove(); return }
+  if (!el) {
+    el = document.createElement('div')
+    el.id = 'ubic-estado'
+    el.setAttribute('role', 'status')
+    el.style.cssText = 'position:fixed;left:12px;bottom:12px;z-index:60;padding:8px 12px;border-radius:999px;font-size:12px;line-height:1.3;color:#fff;max-width:calc(100% - 24px);box-shadow:0 2px 8px rgba(0,0,0,.35)'
+    document.body.appendChild(el)
+  }
+  const textos = {
+    buscando: 'Buscando tu ubicación…',
+    activa: '● Compartiendo tu ubicación con el local',
+    denegada: 'Ubicación bloqueada: activala en el navegador para que el local te vea'
+  }
+  el.textContent = textos[ubicacionEstado] || ''
+  el.style.background = ubicacionEstado === 'denegada' ? '#9b1c1c' : '#183D2E'
+}
+
+async function pedirPantallaEncendida() {
+  try {
+    if ('wakeLock' in navigator && !wakeLock) {
+      wakeLock = await navigator.wakeLock.request('screen')
+      wakeLock.addEventListener('release', () => { wakeLock = null })
+    }
+  } catch (e) { /* el celular no lo permite: no pasa nada */ }
+}
+
+function soltarPantalla() {
+  try { if (wakeLock) wakeLock.release() } catch (e) { /* nada */ }
+  wakeLock = null
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && vigilanteId !== null) pedirPantallaEncendida()
+})
+
+async function alLlegarPosicion(pos) {
+  ubicacionEstado = 'activa'
+  pintarEstadoUbicacion()
+  const ahora = Date.now()
+  if (ahora - ultimoEnvio < UBICACION_CADA_MS) return
+  ultimoEnvio = ahora
+  const { data, error } = await supabase.rpc('reportar_ubicacion', {
+    p_lat: pos.coords.latitude,
+    p_lng: pos.coords.longitude,
+    p_precision: pos.coords.accuracy
+  })
+  if (error) { console.error('No se pudo enviar la ubicación:', error.message); return } // sin señal: se reintenta con la próxima posición
+  if (data === false) detenerUbicacion() // la base dice que ya no hay un viaje en camino
+}
+
+function alFallarPosicion(err) {
+  if (err && err.code === 1) {
+    // Permiso denegado: se corta y se reintenta en 1 minuto (por si lo activan en los ajustes)
+    if (vigilanteId !== null) { navigator.geolocation.clearWatch(vigilanteId); vigilanteId = null }
+    ubicacionEstado = 'denegada'
+    reintentarDesde = Date.now() + REINTENTO_BLOQUEO_MS
+    soltarPantalla()
+  } else {
+    ubicacionEstado = 'buscando'
+  }
+  pintarEstadoUbicacion()
+}
+
+function iniciarUbicacion() {
+  if (vigilanteId !== null || !navigator.geolocation) return
+  ubicacionEstado = 'buscando'
+  pintarEstadoUbicacion()
+  vigilanteId = navigator.geolocation.watchPosition(alLlegarPosicion, alFallarPosicion, { enableHighAccuracy: true, maximumAge: 5000, timeout: 30000 })
+  pedirPantallaEncendida()
+}
+
+function detenerUbicacion() {
+  if (vigilanteId !== null) { navigator.geolocation.clearWatch(vigilanteId); vigilanteId = null }
+  ubicacionEstado = 'apagada'
+  pintarEstadoUbicacion()
+  soltarPantalla()
+}
+
+// Se llama cada vez que se carga la lista: prende o apaga el envío según haya un viaje en camino.
+function gestionarUbicacion() {
+  if (!repartidor) return // solo para cuentas de repartidor; el equipo no comparte ubicación
+  if (pedidos.some(enCamino)) {
+    if (vigilanteId === null && Date.now() >= reintentarDesde) iniciarUbicacion()
+  } else if (vigilanteId !== null || ubicacionEstado !== 'apagada') {
+    detenerUbicacion()
+  }
+}
+
 // ---------- Sesión ----------
 function pantallaLogin(mensaje = '') {
   $('btn-salir').hidden = true
@@ -592,6 +695,7 @@ document.addEventListener('keydown', (e) => {
 $('btn-cierre').addEventListener('click', () => mostrarVista(vista === 'cierre' ? 'ruta' : 'cierre'))
 
 $('btn-salir').addEventListener('click', async () => {
+  detenerUbicacion()
   await supabase.auth.signOut()
   sesion = null
   repartidor = null

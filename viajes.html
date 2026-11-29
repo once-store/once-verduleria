@@ -34,6 +34,9 @@
   .vj-pin { width:30px; height:30px; border-radius:50%; color:#fff; font-weight:700; font-size:13px; display:flex; align-items:center; justify-content:center; border:2px solid #fff; box-shadow:0 1px 4px rgba(0,0,0,.4); cursor:pointer; }
   .vj-pin.sel { box-shadow:0 0 0 4px rgba(0,0,0,.4); }
   .vj-pin-local { width:30px; height:30px; border-radius:8px; background:#183D2E; color:#fff; display:flex; align-items:center; justify-content:center; border:2px solid #fff; box-shadow:0 1px 4px rgba(0,0,0,.4); font-size:15px; }
+  .vj-moto { width:34px; height:34px; border-radius:50%; color:#fff; display:flex; align-items:center; justify-content:center; font-size:18px; border:3px solid #fff; box-shadow:0 0 0 3px rgba(0,0,0,.25), 0 2px 6px rgba(0,0,0,.45); position:relative; }
+  .vj-moto.vieja { filter:grayscale(1); opacity:.65; }
+  .vj-moto-nombre { position:absolute; top:38px; left:50%; transform:translateX(-50%); white-space:nowrap; font-size:11px; font-weight:600; color:#1b1b1b; background:rgba(255,255,255,.92); padding:1px 7px; border-radius:999px; box-shadow:0 1px 3px rgba(0,0,0,.3); }
   .vj-nota { font-size:12px; opacity:.65; margin-top:14px; }
 </style>
 </head>
@@ -132,7 +135,7 @@
       <div class="container-fluid pag-cab">
         <div>
           <h3>Viajes</h3>
-          <p class="pag-descripcion">Los viajes de delivery que están activos ahora, un color por repartidor. Se actualiza solo cada 15 segundos.</p>
+          <p class="pag-descripcion">Los viajes de delivery que están activos ahora, un color por repartidor. Se actualiza solo cada 10 segundos.</p>
         </div>
       </div>
     </div>
@@ -143,7 +146,7 @@
         <section class="pag-seccion">
           <div id="viajes-resumen" class="vj-resumen"><span class="muted">Cargando…</span></div>
           <div id="viajes-mapa"><div class="vj-mapa-aviso" id="viajes-mapa-aviso">Cargando mapa…</div></div>
-          <p class="vj-nota">Las paradas se numeran por orden de llegada del pedido. La línea es el recorrido por calles desde el local, en ese orden.</p>
+          <p class="vj-nota">Las paradas se numeran por orden de llegada del pedido. La línea es el recorrido por calles desde el local, en ese orden. El ícono de bici es el repartidor: se ve mientras tiene un viaje en camino y comparte su ubicación (si hace más de 3 minutos que no manda, se ve apagado).</p>
         </section>
 
         <section class="pag-seccion">
