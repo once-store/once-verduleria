@@ -213,6 +213,25 @@ function pintarLista() {
     : ''
   $('actualizado').textContent = `Actualizado a las ${hora(ultimaCarga)} · se renueva solo`
   pintarRutaInfo()
+  pintarBarraSalir()
+}
+
+// Un solo botón para salir con todos los pedidos que todavía no salieron.
+function pintarBarraSalir() {
+  let barra = $('barra-salir')
+  if (!barra) {
+    barra = document.createElement('div')
+    barra.id = 'barra-salir'
+    $('lista').before(barra)
+  }
+  const sinSalir = pedidos.filter((p) => !enCamino(p))
+  if (!sinSalir.length) { barra.innerHTML = ''; return }
+  const n = sinSalir.length
+  const sumar = pedidos.some(enCamino)
+  const texto = sumar
+    ? `Sumar ${n} ${n === 1 ? 'pedido' : 'pedidos'} al recorrido`
+    : `Salir a repartir (${n} ${n === 1 ? 'pedido' : 'pedidos'})`
+  barra.innerHTML = `<button class="btn" id="btn-salir-repartir" style="width:100%;margin:10px 0 4px">${icono('moto')}${esc(texto)}</button>`
 }
 
 // ---------- Panel de detalle ----------
@@ -224,7 +243,7 @@ function botonesMapa(p) {
     <a class="btn line ${w ? '' : 'off'}" ${w ? `href="${esc(w)}" target="_blank" rel="noopener"` : 'aria-disabled="true"'}>${icono('ext')}Waze</a></div>`
 }
 
-const firmaDe = (p) => JSON.stringify([p.entrega_estado, p.estado, p.monto_total, p.monto_efectivo, p.monto_transferencia, p.motivo_no_entrega])
+const firmaDe = (p) => JSON.stringify([p.entrega_estado, p.estado, p.monto_total, p.monto_efectivo, p.monto_transferencia, p.motivo_no_entrega, p.aviso_enviado])
 
 function abrirDetalle(id) {
   detalleId = id
@@ -292,8 +311,8 @@ function accionesNormales(p) {
   return `
     <div class="slide" id="slide"><div class="slide-t" id="slide-t">${esc(textoSlide(p, esperado))}</div>
       <button class="slide-h" id="slide-h" aria-label="Confirmar entrega. Deslizá hacia la derecha o presioná Enter.">${icono('next')}</button></div>
-    <div class="${enCamino(p) ? '' : 'pair'}">
-      ${enCamino(p) ? '' : `<button class="btn line" data-marcar="en_camino" aria-label="Salí hacia este pedido">${icono('moto')}Salí</button>`}
+    <div class="${enCamino(p) && !p.aviso_enviado ? 'pair' : ''}">
+      ${enCamino(p) && !p.aviso_enviado ? `<button class="btn line" id="btn-avisar" aria-label="Avisarle al cliente que vas hacia su pedido">${icono('moto')}Avisar que voy</button>` : ''}
       <button class="btn danger" id="btn-no">No pude entregar</button>
     </div>`
 }
@@ -435,6 +454,44 @@ async function marcar(estado, extra = {}) {
   else cerrarDetalle()
   repintar()
 }
+
+// Sale con todos los pedidos que todavía no salieron. La base avisa solo al primer cliente;
+// a los demás les avisa cuando el repartidor termina el pedido anterior.
+async function salirARepartir() {
+  const sinSalir = pedidos.filter((p) => !enCamino(p))
+  if (!sinSalir.length || ocupado) return
+  const n = sinSalir.length
+  if (!confirm(`¿Salir a repartir con ${n} ${n === 1 ? 'pedido' : 'pedidos'}? A cada cliente se le avisa cuando vayas hacia su pedido.`)) return
+  ocupado = true
+  const boton = $('btn-salir-repartir')
+  if (boton) boton.disabled = true
+  let fallidos = 0
+  for (const p of sinSalir) {
+    const { error } = await supabase.rpc('marcar_entrega', { p_pedido_id: p.pedido_id, p_estado: 'en_camino' })
+    if (error) { fallidos++; console.error('No se pudo marcar el pedido #' + p.numero_corto + ':', error.message) }
+  }
+  ocupado = false
+  toast(fallidos ? `${n - fallidos} de ${n} pedidos salieron. ${fallidos} no se pudieron marcar: probá de nuevo.` : `Saliste con ${n} ${n === 1 ? 'pedido' : 'pedidos'}. Buen recorrido.`)
+  await cargar()
+  repintar()
+}
+
+// Avisa al cliente del pedido abierto (para cuando el repartidor va a un pedido que no es el siguiente).
+async function avisarAhora() {
+  const p = pedidos.find((x) => x.pedido_id === detalleId)
+  if (!p || ocupado) return
+  ocupado = true
+  const { error } = await supabase.rpc('avisar_en_camino', { p_pedido_id: p.pedido_id })
+  ocupado = false
+  if (error) { toast('No se pudo avisar: ' + error.message); return }
+  toast(`Le avisamos al cliente del pedido #${p.numero_corto}.`)
+  await cargar()
+  pintarSheet()
+}
+
+// Los avisos automáticos a los clientes los manda la base (no este celular): al salir se avisa al primero,
+// y cuando se marca un pedido como entregado o no entregado, se avisa al siguiente. Así el aviso sale
+// aunque el repartidor se quede sin señal y sincronice después. "Avisar que voy" es para casos puntuales.
 
 // ---------- Cierre del día ----------
 function pintarCierre() {
@@ -657,6 +714,8 @@ $('app').addEventListener('click', (e) => {
     if (mapaVisible()) { asegurarMapa().then(() => { if (mapaCtl) { mapaCtl.redimensionar(); actualizarMapa() } }) }
     return
   }
+  if (t.closest('#btn-salir-repartir')) { salirARepartir(); return }
+  if (t.closest('#btn-avisar')) { avisarAhora(); return }
   const m = t.closest('[data-marcar]')
   if (m) { marcar(m.dataset.marcar); return }
   if (t.closest('#btn-otro-monto')) {
