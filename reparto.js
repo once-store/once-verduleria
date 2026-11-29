@@ -1,4 +1,5 @@
 import { supabase, obtenerSesionActual } from './sesion.js'
+import * as Off from './reparto-offline.js'
 
 // Pantalla del repartidor (una sola vista: mapa arriba, lista abajo; el detalle sube como un panel).
 // Lee la lista con `obtener_para_repartir` y marca cada entrega con `marcar_entrega` (la base decide el
@@ -17,7 +18,10 @@ const peso = (n) => `<span class="m"><span class="cur">$</span>${miles(n)}</span
 const cant = (it) => `${num(it.cantidad).toLocaleString('es-AR')} ${it.tipo === 'peso' ? 'kg' : 'un.'}`
 const icono = (id) => `<svg class="i" aria-hidden="true"><use href="#i-${id}"/></svg>`
 
-let pedidos = []
+let pedidos = [] // lo que se muestra: lo de la base + lo que todavía no se pudo enviar
+let pedidosServidor = [] // lo último que dijo la base (o lo último guardado en el celular)
+let hoyServidor = null
+let sincronizando = false
 let hoy = null // null = todavía no cargó; [] = sin entregas; 'error' = función no disponible
 let local = null // { lat, lng } del local, para que el recorrido salga de ahí
 let tokenMapa = null // token público de Mapbox; se lee de la base al entrar, no está en ningún archivo
@@ -74,19 +78,107 @@ function leerMonto(texto) {
   return Number(limpio)
 }
 
+// Junta lo que dice la base con lo que todavía no se pudo enviar (hecho sin señal).
+function reaplicarCola() {
+  const cola = sesion ? Off.leerCola(sesion.userId) : []
+  pedidos = Off.aplicarCola(pedidosServidor, cola)
+  hoy = hoyServidor
+  if (Array.isArray(hoyServidor)) {
+    const extra = Off.entregadasEnCola(pedidosServidor, cola).map(({ p, a }) => ({
+      numero_corto: p.numero_corto, entrega_estado: 'entregado', estado: p.estado, metodo_pago: p.metodo_pago,
+      monto_total: p.monto_total, monto_efectivo: p.monto_efectivo, monto_transferencia: p.monto_transferencia,
+      costo_envio: p.costo_envio, pago_repartidor: 0, // la parte del repartidor se calcula al sincronizar
+      monto_cobrado: typeof a.monto === 'number' ? a.monto : cobro(p).ef, motivo_no_entrega: null, entregado_en: a.ocurrio_en
+    }))
+    hoy = [...hoyServidor, ...extra]
+  }
+}
+
+// Muestra la última lista guardada en el celular (sin consultar a la base).
+function mostrarDesdeCelular() {
+  const snap = sesion ? Off.leerSnapshot(sesion.userId) : null
+  if (!snap) return false
+  pedidosServidor = Array.isArray(snap.pedidos) ? snap.pedidos : []
+  hoyServidor = snap.hoy === undefined ? null : snap.hoy
+  ultimaCarga = new Date(snap.en)
+  reaplicarCola()
+  return true
+}
+
+// Cartel de arriba: sin conexión / enviando lo pendiente.
+function pintarEstadoRed() {
+  const pendientes = sesion ? Off.leerCola(sesion.userId).length : 0
+  const sinRed = !navigator.onLine
+  let el = document.getElementById('estado-red')
+  if (!sinRed && !pendientes) { if (el) el.remove(); return }
+  if (!el) {
+    el = document.createElement('div')
+    el.id = 'estado-red'
+    el.setAttribute('role', 'status')
+    el.style.cssText = 'position:fixed;top:0;left:0;right:0;z-index:70;padding:8px 12px;font-size:13px;line-height:1.3;text-align:center;color:#fff'
+    document.body.appendChild(el)
+  }
+  const acciones = `${pendientes} ${pendientes === 1 ? 'acción guardada' : 'acciones guardadas'}`
+  el.style.background = sinRed ? '#8a5a00' : '#183D2E'
+  el.textContent = sinRed
+    ? (pendientes ? `Sin conexión · ${acciones}: se envían solas cuando vuelva la señal` : 'Sin conexión · lo que hagas se guarda y se envía solo cuando vuelva la señal')
+    : `Enviando ${pendientes} ${pendientes === 1 ? 'acción' : 'acciones'}…`
+}
+
+// Manda lo que se hizo sin señal, en orden y con la hora real. Si no hay conexión, no hace nada.
+async function sincronizar() {
+  if (sincronizando || !sesion || !navigator.onLine) return null
+  if (!Off.leerCola(sesion.userId).length) return null
+  sincronizando = true
+  pintarEstadoRed()
+  try {
+    const r = await Off.procesarCola(supabase, sesion.userId, {
+      alRechazar: (a, msg) => toast(`Pedido #${a.numero_corto}: no se pudo enviar (${msg}).`)
+    })
+    // Al terminar, la base avisa al cliente que de verdad es el siguiente ahora (las acciones viejas no avisan solas)
+    if (r.enviadas > 0 && !r.sinRed && !r.sesion) await Off.conTiempo(supabase.rpc('reevaluar_avisos'), 10000)
+    if (r.sesion) toast('Tu sesión venció: entrá de nuevo para enviar lo pendiente.')
+    return r
+  } finally {
+    sincronizando = false
+    pintarEstadoRed()
+  }
+}
+
 async function cargar() {
-  const { data, error } = await supabase.rpc('obtener_para_repartir')
+  if (navigator.onLine) await sincronizar()
+  const { data, error } = navigator.onLine
+    ? await Off.conTiempo(supabase.rpc('obtener_para_repartir'))
+    : { data: null, error: { message: 'Sin conexión', code: '' } }
   if (error) {
+    if (Off.esErrorDeSesion(error)) {
+      const r = await supabase.auth.refreshSession()
+      if (r.error) { pantallaLogin('Tu sesión venció. Entrá de nuevo: lo que tenías pendiente se envía solo.'); return false }
+      return cargar()
+    }
+    if (Off.esErrorDeRed(error)) {
+      // Sin señal: se sigue con lo último guardado
+      if (ultimaCarga === null && !mostrarDesdeCelular()) { pintarEstadoRed(); return false }
+      reaplicarCola()
+      gestionarUbicacion()
+      pintarEstadoRed()
+      return true
+    }
     toast('No se pudo actualizar la lista: ' + error.message)
     return false
   }
-  pedidos = Array.isArray(data) ? data : []
+  pedidosServidor = Array.isArray(data) ? data : []
   ultimaCarga = new Date()
+
+  const r = await Off.conTiempo(supabase.rpc('obtener_entregas_hoy'))
+  if (r.error && Off.esErrorDeRed(r.error) && hoyServidor !== null) { /* se mantiene el resumen anterior */ }
+  else hoyServidor = r.error ? 'error' : (Array.isArray(r.data) ? r.data : [])
+  if (sesion && hoyServidor !== 'error') Off.guardarSnapshot(sesion.userId, pedidosServidor, hoyServidor)
+
+  reaplicarCola()
   gestionarUbicacion()
   avisarNuevos()
-
-  const r = await supabase.rpc('obtener_entregas_hoy')
-  hoy = r.error ? 'error' : (Array.isArray(r.data) ? r.data : [])
+  pintarEstadoRed()
   return true
 }
 
@@ -108,12 +200,12 @@ function avisarNuevos() {
 }
 
 async function cargarTokenMapa() {
-  const { data, error } = await supabase.rpc('obtener_token_mapa')
+  const { data, error } = await Off.conTiempo(supabase.rpc('obtener_token_mapa'))
   tokenMapa = !error && typeof data === 'string' ? data : null
 }
 
 async function cargarLocal() {
-  const { data, error } = await supabase.from('locales').select('latitud, longitud').not('latitud', 'is', null).not('longitud', 'is', null).order('creado_en').limit(1)
+  const { data, error } = await Off.conTiempo(supabase.from('locales').select('latitud, longitud').not('latitud', 'is', null).not('longitud', 'is', null).order('creado_en').limit(1))
   if (!error && data && data.length) local = { lat: Number(data[0].latitud), lng: Number(data[0].longitud) }
 }
 
@@ -211,7 +303,7 @@ function pintarLista() {
   $('sin-ubicacion').textContent = sinUbicacion
     ? `${sinUbicacion === 1 ? '1 pedido no tiene ubicación' : sinUbicacion + ' pedidos no tienen ubicación'} y no se ve en el mapa (el cliente escribió la dirección). Está en la lista.`
     : ''
-  $('actualizado').textContent = `Actualizado a las ${hora(ultimaCarga)} · se renueva solo`
+  $('actualizado').textContent = navigator.onLine ? `Actualizado a las ${hora(ultimaCarga)} · se renueva solo` : `Sin conexión · datos de las ${hora(ultimaCarga)}`
   pintarRutaInfo()
   pintarBarraSalir()
 }
@@ -431,22 +523,36 @@ function toast(texto) {
   temporizadorToast = setTimeout(() => { el.style.display = 'none' }, 3500)
 }
 
+// Toda acción se anota primero en el celular con su hora real y después se envía. Si hay señal, sale al instante;
+// si no, queda guardada y se manda sola cuando vuelva.
+function nuevaAccion(p, estado, extra = {}) {
+  const accion = {
+    id: (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random()),
+    pedido_id: p.pedido_id, numero_corto: p.numero_corto, estado, ocurrio_en: new Date().toISOString()
+  }
+  if (extra.motivo) accion.motivo = extra.motivo
+  if (typeof extra.monto === 'number') accion.monto = extra.monto
+  return accion
+}
+
 async function marcar(estado, extra = {}) {
   const p = pedidos.find((x) => x.pedido_id === detalleId)
-  if (!p || ocupado) return
+  if (!p || ocupado || !sesion) return
   ocupado = true
   document.querySelectorAll('[data-marcar], #btn-no, #btn-confirmar-no, .motivo').forEach((b) => { b.disabled = true })
-  const args = { p_pedido_id: p.pedido_id, p_estado: estado }
-  if (extra.motivo) args.p_motivo = extra.motivo
-  if (typeof extra.monto === 'number') args.p_monto_cobrado = extra.monto
-  const { error } = await supabase.rpc('marcar_entrega', args)
-  ocupado = false
-  if (error) {
-    toast('No se pudo guardar: ' + error.message)
+  const accion = nuevaAccion(p, estado, extra)
+  if (!Off.encolar(sesion.userId, accion)) {
+    ocupado = false
+    toast('No se pudo guardar en el celular (sin espacio). Liberá espacio e intentá de nuevo.')
     pintarSheet()
     return
   }
-  if (estado === 'en_camino') toast(`Pedido #${p.numero_corto} en camino. Le avisamos al cliente.`)
+  const r = await sincronizar() // si hay señal, se envía ya
+  ocupado = false
+  const quedaPendiente = Off.leerCola(sesion.userId).some((a) => a.id === accion.id)
+  if (r && r.rechazadas) { /* ya se avisó el motivo */ }
+  else if (quedaPendiente) toast(`Pedido #${p.numero_corto} guardado. Se envía solo cuando vuelva la señal.`)
+  else if (estado === 'en_camino') toast(`Pedido #${p.numero_corto} en camino.`)
   else if (estado === 'entregado') toast(cobro(p).ef > 0 ? `Pedido #${p.numero_corto} entregado. Cobraste ${money(typeof extra.monto === 'number' ? extra.monto : cobro(p).ef)}.` : `Pedido #${p.numero_corto} entregado.`)
   else toast(`Pedido #${p.numero_corto} marcado como no entregado.`)
   await cargar()
@@ -459,19 +565,25 @@ async function marcar(estado, extra = {}) {
 // a los demás les avisa cuando el repartidor termina el pedido anterior.
 async function salirARepartir() {
   const sinSalir = pedidos.filter((p) => !enCamino(p))
-  if (!sinSalir.length || ocupado) return
+  if (!sinSalir.length || ocupado || !sesion) return
   const n = sinSalir.length
   if (!confirm(`¿Salir a repartir con ${n} ${n === 1 ? 'pedido' : 'pedidos'}? A cada cliente se le avisa cuando vayas hacia su pedido.`)) return
   ocupado = true
   const boton = $('btn-salir-repartir')
   if (boton) boton.disabled = true
-  let fallidos = 0
   for (const p of sinSalir) {
-    const { error } = await supabase.rpc('marcar_entrega', { p_pedido_id: p.pedido_id, p_estado: 'en_camino' })
-    if (error) { fallidos++; console.error('No se pudo marcar el pedido #' + p.numero_corto + ':', error.message) }
+    if (!Off.encolar(sesion.userId, nuevaAccion(p, 'en_camino'))) {
+      ocupado = false
+      toast('No se pudo guardar en el celular (sin espacio). Liberá espacio e intentá de nuevo.')
+      return
+    }
   }
+  const r = await sincronizar()
   ocupado = false
-  toast(fallidos ? `${n - fallidos} de ${n} pedidos salieron. ${fallidos} no se pudieron marcar: probá de nuevo.` : `Saliste con ${n} ${n === 1 ? 'pedido' : 'pedidos'}. Buen recorrido.`)
+  const pendientes = Off.leerCola(sesion.userId).length
+  if (r && r.rechazadas) toast(`${r.rechazadas} ${r.rechazadas === 1 ? 'pedido no se pudo marcar' : 'pedidos no se pudieron marcar'}: probá de nuevo.`)
+  else if (pendientes) toast(`Saliste con ${n} ${n === 1 ? 'pedido' : 'pedidos'}. Se guardó sin conexión y se envía solo cuando vuelva la señal.`)
+  else toast(`Saliste con ${n} ${n === 1 ? 'pedido' : 'pedidos'}. Buen recorrido.`)
   await cargar()
   repintar()
 }
@@ -480,10 +592,11 @@ async function salirARepartir() {
 async function avisarAhora() {
   const p = pedidos.find((x) => x.pedido_id === detalleId)
   if (!p || ocupado) return
+  if (!navigator.onLine) { toast('Sin conexión: no se puede avisar al cliente ahora. Probá cuando vuelva la señal.'); return }
   ocupado = true
-  const { error } = await supabase.rpc('avisar_en_camino', { p_pedido_id: p.pedido_id })
+  const { error } = await Off.conTiempo(supabase.rpc('avisar_en_camino', { p_pedido_id: p.pedido_id }))
   ocupado = false
-  if (error) { toast('No se pudo avisar: ' + error.message); return }
+  if (error) { toast(Off.esErrorDeRed(error) ? 'No hay señal: no se pudo avisar al cliente. Probá de nuevo.' : 'No se pudo avisar: ' + error.message); return }
   toast(`Le avisamos al cliente del pedido #${p.numero_corto}.`)
   await cargar()
   pintarSheet()
@@ -671,32 +784,48 @@ async function entrar() {
 }
 
 async function cargarRepartidor() {
-  const { data, error } = await supabase.from('repartidores').select('id, nombre').eq('activo', true).limit(1)
-  if (error || !data || !data.length) return false
+  const { data, error } = await Off.conTiempo(supabase.from('repartidores').select('id, nombre').eq('activo', true).limit(1))
+  if (error) return Off.esErrorDeRed(error) ? 'red' : false
+  if (!data || !data.length) return false
   repartidor = data[0]
   return true
 }
 
 async function iniciar() {
   sesion = await obtenerSesionActual({ forzarRecarga: true })
-  if (!sesion) { pantallaLogin(); return }
-  if (!ROLES_OK.includes(sesion.rol)) {
-    // Un repartidor entra con su propia cuenta: no tiene rol de equipo, pero tiene su ficha en "repartidores".
-    // La base solo le muestra SU ficha y SUS viajes.
-    const esRepartidor = !sesion.rol && await cargarRepartidor()
-    if (!esRepartidor) {
-      await supabase.auth.signOut()
-      pantallaLogin('Tu usuario no tiene permiso para repartir.')
-      return
+  const ident = Off.leerIdentidad()
+  if (!navigator.onLine && ident && (!sesion || sesion.userId === ident.userId)) {
+    // Sin señal al abrir: se usa la última identidad conocida (hay que haber entrado antes con internet)
+    sesion = { userId: ident.userId, email: ident.email, rol: ident.rol }
+    repartidor = ident.repartidor || null
+  } else {
+    if (!sesion) { pantallaLogin(navigator.onLine ? '' : 'Sin conexión: conectate a internet para entrar la primera vez.'); return }
+    if (!ROLES_OK.includes(sesion.rol)) {
+      // Un repartidor entra con su propia cuenta: no tiene rol de equipo, pero tiene su ficha en "repartidores".
+      // La base solo le muestra SU ficha y SUS viajes.
+      const r = !sesion.rol ? await cargarRepartidor() : false
+      if (r === 'red' && ident && ident.userId === sesion.userId) {
+        sesion.rol = ident.rol // se cortó la señal justo ahora
+        repartidor = ident.repartidor || null
+      } else if (r === 'red') {
+        pantallaLogin('Sin conexión: conectate a internet para entrar la primera vez.')
+        return
+      } else if (r !== true) {
+        await supabase.auth.signOut()
+        pantallaLogin('Tu usuario no tiene permiso para repartir.')
+        return
+      }
     }
+    Off.guardarIdentidad({ userId: sesion.userId, email: sesion.email, rol: sesion.rol, repartidor })
   }
   $('btn-salir').hidden = false
   $('btn-cierre').hidden = false
-  await cargarLocal()
-  await cargarTokenMapa()
+  // Primero se muestra lo último guardado (aparece al instante, aunque la señal sea mala) y después se actualiza
+  if (mostrarDesdeCelular()) mostrarVista('ruta')
+  Promise.all([cargarLocal(), cargarTokenMapa()]).then(() => asegurarMapa().then(actualizarMapa))
   await cargar()
   mostrarVista('ruta')
-  asegurarMapa().then(actualizarMapa)
+  pintarEstadoRed()
 }
 
 // ---------- Eventos ----------
@@ -754,7 +883,10 @@ document.addEventListener('keydown', (e) => {
 $('btn-cierre').addEventListener('click', () => mostrarVista(vista === 'cierre' ? 'ruta' : 'cierre'))
 
 $('btn-salir').addEventListener('click', async () => {
+  const pend = sesion ? Off.leerCola(sesion.userId).length : 0
+  if (pend && !confirm(`Tenés ${pend} ${pend === 1 ? 'acción' : 'acciones'} sin enviar. Si cerrás sesión ahora, se envían cuando vuelvas a entrar con tu usuario. ¿Cerrar sesión igual?`)) return
   detenerUbicacion()
+  Off.borrarIdentidad()
   await supabase.auth.signOut()
   sesion = null
   repartidor = null
@@ -787,5 +919,23 @@ setInterval(async () => {
     else if (firmaDe(p) !== firmaSheet && !escribiendo) pintarSheet()
   }
 }, REFRESCO_MS)
+
+// Al volver la señal: se mandan las acciones guardadas, se actualiza la lista y se reintenta el mapa.
+window.addEventListener('online', async () => {
+  pintarEstadoRed()
+  if (!sesion || ocupado) return
+  if (!tokenValido()) await Promise.all([cargarLocal(), cargarTokenMapa()])
+  if (mapaEstado === 'error' && !mapaCtl && tokenValido()) { mapaEstado = 'sin-iniciar'; asegurarMapa().then(actualizarMapa) }
+  if (await cargar()) repintar()
+})
+window.addEventListener('offline', () => {
+  pintarEstadoRed()
+  if (sesion) repintar()
+})
+
+// Que la app abra aunque no haya señal (guarda los archivos de la app en el celular).
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('reparto-sw.js', { scope: './reparto' }).catch((e) => console.error('No se pudo preparar el modo sin conexión:', e))
+}
 
 iniciar()
