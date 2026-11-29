@@ -33,6 +33,34 @@ async function actualizarBadgeMaduracion() {
 
 actualizarBadgeMaduracion()
 
+// --- Maduración: "Ignorar" tiene que quedar guardado ---
+// En la pestaña Maduración, "Ignorar" solo sacaba la tarjeta de la pantalla: en la base el lote
+// seguía pidiendo atención, así que el aviso del menú volvía (y la tarjeta reaparecía al recargar).
+// Ahora, además de sacar la tarjeta, se le avisa a la base (ignorar_sugerencia_maduracion): esa
+// etapa del lote queda como vista, SIN cambiar el precio, y el aviso se apaga. La sugerencia vuelve
+// a aparecer recién cuando el lote pase a la etapa siguiente.
+// Va en la fase de captura para leer el lote ANTES de que compras.js saque la tarjeta.
+document.addEventListener('click', (e) => {
+  const btnIgnorar = e.target.closest('.btn-ignorar-maduracion')
+  if (btnIgnorar) {
+    const loteId = btnIgnorar.closest('.maduracion-acciones')?.querySelector('.btn-aplicar-maduracion')?.dataset.loteId
+    if (!loteId) return
+    supabase.rpc('ignorar_sugerencia_maduracion', { p_lote_id: loteId }).then(({ error }) => {
+      if (error) {
+        console.error(error)
+        alert('No se pudo guardar que ignorás esta sugerencia: va a volver a aparecer. Probá de nuevo.')
+      }
+      actualizarBadgeMaduracion()
+    })
+    return
+  }
+  // "Usar este precio" y "Registrar como merma" también cambian el conteo: se refresca el aviso del menú.
+  if (e.target.closest('.btn-aplicar-maduracion, .btn-dar-de-baja')) {
+    setTimeout(actualizarBadgeMaduracion, 1500)
+    setTimeout(actualizarBadgeMaduracion, 4000)
+  }
+}, true)
+
 // --- "Pedidos" (antes "Pedidos por armar"): nombre corto + numerito ---
 // Se aplica acá para que valga en todas las páginas que cargan este archivo,
 // sin editar cada copia del sidebar. El número es la misma cuenta que muestra
