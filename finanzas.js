@@ -12,7 +12,7 @@ const $ = id => document.getElementById(id)
 const vista = $('vista-finanzas')
 
 const filtroLocal = obtenerLocalFiltroActivo() // null = todos los locales
-let datos = { resumen: null, movimientos: [], locales: [], tope: null, topeError: null }
+let datos = { resumen: null, movimientos: [], locales: [], tope: null, topeError: null, gastosFijos: [] }
 let sesion = null
 let pagoActual = null
 let fechaActual = null
@@ -20,6 +20,7 @@ let ajusteActual = null
 let minimoActual = null
 let tipoMovimiento = 'gasto'
 let verEsperar = false
+let gastoFijoActual = null
 
 const TIPOS_CUENTA = {
   caja: 'Efectivo · caja del local',
@@ -116,11 +117,12 @@ function textoDias(n) {
 // ---------- carga ----------
 async function cargarFinanzas() {
   limpiarError('fin-error')
-  const [resumen, movimientos, locales, tope] = await Promise.all([
+  const [resumen, movimientos, locales, tope, gastos] = await Promise.all([
     supabase.rpc('obtener_resumen_finanzas', { p_local_id: filtroLocal }),
     supabase.rpc('obtener_movimientos_recientes', { p_local_id: filtroLocal, p_limite: 40 }),
     supabase.from('locales').select('id, nombre').order('nombre'),
-    supabase.rpc('obtener_tope_compras', { p_local_id: filtroLocal })
+    supabase.rpc('obtener_tope_compras', { p_local_id: filtroLocal }),
+    supabase.rpc('obtener_gastos_fijos')
   ])
   if (resumen.error) {
     console.error(resumen.error)
@@ -131,13 +133,16 @@ async function cargarFinanzas() {
   if (movimientos.error) console.error(movimientos.error)
   if (locales.error) console.error(locales.error)
   if (tope.error) console.error(tope.error)
+  if (gastos.error) console.error(gastos.error)
   datos = {
     resumen: resumen.data,
     movimientos: movimientos.data || [],
     locales: locales.data || [],
     // Si el tope falla, el resto de Finanzas sigue funcionando.
     tope: tope.error ? null : tope.data,
-    topeError: tope.error ? `No se pudo calcular el tope: ${tope.error.message}` : null
+    topeError: tope.error ? `No se pudo calcular el tope: ${tope.error.message}` : null,
+    // Si los gastos fijos fallan, el resto de Finanzas sigue funcionando.
+    gastosFijos: gastos.error ? null : (gastos.data || [])
   }
   dibujar()
 }
@@ -148,6 +153,7 @@ function dibujar() {
   dibujarMovimientos()
   dibujarVencimientos()
   dibujarPagos()
+  dibujarGastosFijos()
   dibujarTope()
   dibujarQueComprar()
 }
@@ -282,6 +288,57 @@ function dibujarPagos() {
         </div>`
     }).join('')
     : '<p class="fin-vacio">No hay pagos pendientes. Cuando una compra quede "A pagar" o cargues un vencimiento, aparece acá.</p>'
+}
+
+// ---------- gastos fijos ----------
+function diasDelMes() {
+  const [a, m] = hoyAR().split('-').map(Number)
+  return new Date(a, m, 0).getDate()
+}
+
+function dibujarGastosFijos() {
+  const el = $('fin-gastos-fijos')
+  if (!el) return
+  if (datos.gastosFijos === null) {
+    el.innerHTML = '<p class="fin-vacio">No se pudieron cargar los gastos fijos. Probá de nuevo en un rato.</p>'
+    return
+  }
+  const lista = datos.gastosFijos
+  if (!lista.length) {
+    el.innerHTML = '<p class="fin-vacio">Todavía no hay gastos fijos cargados. Agregá los que se pagan todos los meses: luz, internet, sueldos…</p>'
+    return
+  }
+  const total = lista.reduce((a, g) => a + (Number(g.monto_mensual) || 0), 0)
+  const dias = diasDelMes()
+  el.innerHTML = lista.map(g => {
+    const monto = Number(g.monto_mensual) || 0
+    return `
+      <div class="fin-gf">
+        <div class="fin-pago-datos">
+          <strong>${escapar(g.concepto)}</strong>
+          <small>${monto > 0 ? 'por mes' : 'en $0: no se cuenta en los cálculos'}</small>
+        </div>
+        <div class="fin-pago-monto">
+          <strong>${fmt(monto)}</strong>
+          <button type="button" class="fin-link" data-gf-editar="${escapar(g.id)}">Cambiar monto</button>
+          <button type="button" class="fin-link fin-gf-borrar" data-gf-eliminar="${escapar(g.id)}">Eliminar</button>
+        </div>
+      </div>`
+  }).join('') +
+    `<div class="fin-total"><span>Total por mes</span><strong>${fmt(total)}</strong></div>` +
+    `<div class="fin-total"><span>Reserva por día este mes (÷ ${dias})</span><strong>${fmt(total / dias)}</strong></div>`
+}
+
+function abrirGastoFijo(id) {
+  gastoFijoActual = id ? (datos.gastosFijos || []).find(g => g.id === id) || null : null
+  const editando = !!gastoFijoActual
+  $('gf-titulo').textContent = editando ? `Cambiar monto · ${gastoFijoActual.concepto}` : 'Nuevo gasto fijo'
+  $('gf-concepto').value = editando ? gastoFijoActual.concepto : ''
+  $('gf-concepto').disabled = editando
+  $('gf-monto').value = editando ? String(gastoFijoActual.monto_mensual) : ''
+  $('gf-guardar').textContent = editando ? 'Guardar monto' : 'Crear gasto fijo'
+  limpiarError('gf-error')
+  $('dlg-gasto-fijo').showModal()
 }
 
 // ---------- tope prudente para compras ----------
@@ -650,6 +707,24 @@ $('form-pago-nuevo').addEventListener('submit', async e => {
   }, 'pn-error', 'dlg-pago-nuevo')
 })
 
+$('form-gasto-fijo').addEventListener('submit', async e => {
+  e.preventDefault()
+  limpiarError('gf-error')
+  const monto = Number($('gf-monto').value)
+  if (!Number.isFinite(monto) || monto < 0) { mostrarError('gf-error', 'Ingresá un monto de 0 o más.'); return }
+  if (gastoFijoActual) {
+    await ejecutar('actualizar_gasto_fijo', { p_id: gastoFijoActual.id, p_monto: monto }, 'gf-error', 'dlg-gasto-fijo')
+    return
+  }
+  const concepto = $('gf-concepto').value.trim()
+  if (!concepto) { mostrarError('gf-error', 'Escribí el nombre del gasto.'); return }
+  if ((datos.gastosFijos || []).some(g => g.concepto.trim().toLowerCase() === concepto.toLowerCase())) {
+    mostrarError('gf-error', 'Ya hay un gasto fijo con ese nombre. Usá "Cambiar monto" en el que ya existe.')
+    return
+  }
+  await ejecutar('crear_gasto_fijo', { p_concepto: concepto, p_monto_mensual: monto }, 'gf-error', 'dlg-gasto-fijo')
+})
+
 $('form-cuenta').addEventListener('submit', async e => {
   e.preventDefault()
   limpiarError('cu-error')
@@ -756,6 +831,7 @@ function elegirPanel(panel) {
 document.querySelectorAll('.fin-tab').forEach(t => t.addEventListener('click', () => elegirPanel(t.dataset.panel)))
 $('btn-ver-pagos').addEventListener('click', () => elegirPanel('pagos'))
 $('btn-nuevo-pago').addEventListener('click', abrirPagoNuevo)
+$('btn-nuevo-gasto-fijo').addEventListener('click', () => abrirGastoFijo(null))
 $('btn-nueva-cuenta').addEventListener('click', abrirCuenta)
 $('btn-registrar-movimiento').addEventListener('click', abrirMovimiento)
 $('pagar-monto').addEventListener('input', actualizarRestoPago)
@@ -777,6 +853,23 @@ document.addEventListener('click', async e => {
   if (e.target.closest('[data-ver-esperar]')) { verEsperar = !verEsperar; dibujarQueComprar(); return }
   // La tarjeta del tope entera es clicable (los botones de adentro se atienden antes).
   if (e.target.closest('[data-ir-comprar]')) { elegirPanel('comprar'); return }
+  const gfEditar = e.target.closest('[data-gf-editar]')
+  if (gfEditar) { abrirGastoFijo(gfEditar.dataset.gfEditar); return }
+  const gfEliminar = e.target.closest('[data-gf-eliminar]')
+  if (gfEliminar) {
+    const g = (datos.gastosFijos || []).find(x => x.id === gfEliminar.dataset.gfEliminar)
+    if (!g) return
+    if (!window.confirm(`¿Eliminar el gasto fijo "${g.concepto}" (${fmt(g.monto_mensual)} por mes)? Deja de contarse en el resultado del día y en el tope de compras. No se puede deshacer.`)) return
+    gfEliminar.disabled = true
+    const { error } = await supabase.rpc('eliminar_gasto_fijo', { p_id: g.id })
+    if (error) {
+      gfEliminar.disabled = false
+      window.alert(error.message)
+      return
+    }
+    await cargarFinanzas()
+    return
+  }
   const anular = e.target.closest('[data-anular]')
   if (anular) {
     const motivo = window.prompt('¿Por qué anulás este movimiento? (queda registrado)')

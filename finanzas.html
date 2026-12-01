@@ -11,6 +11,12 @@
 <link rel="stylesheet" href="style.css">
 <link rel="stylesheet" href="once-adminlte-overrides.css?v=compra-ui-14">
 <link rel="stylesheet" href="finanzas.css?v=finanzas-ui-4">
+<style>
+  .fin-gf { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; padding:12px 0; border-bottom:1px solid var(--borde, #e3e3e3); }
+  .fin-gf .fin-pago-datos { flex:1; min-width:160px; }
+  .fin-gf .fin-pago-monto { display:flex; align-items:center; gap:12px; flex-wrap:wrap; justify-content:flex-end; }
+  .fin-gf-borrar { color:#9b1c1c; }
+</style>
 </head>
 <body class="layout-fixed sidebar-expand-lg bg-body-tertiary" data-bs-theme="light">
 
@@ -180,6 +186,18 @@
               </div>
               <div id="fin-pagos"></div>
             </section>
+
+            <section class="fin-seccion">
+              <div class="fin-seccion-cabecera">
+                <div>
+                  <h4>Gastos fijos</h4>
+                  <p class="fin-sub">Reserva mensual estimada de lo que se paga todos los meses y todavía no tiene fecha ni factura: luz, internet, sueldos. Se reparte por día en el resultado y en el tope de compras.</p>
+                </div>
+                <button type="button" id="btn-nuevo-gasto-fijo" class="fin-btn fin-btn-primario">+ Nuevo gasto fijo</button>
+              </div>
+              <div id="fin-gastos-fijos"></div>
+              <p class="fin-nota">Cuando llegue la boleta o la factura, cargala arriba como "Nuevo pago" con el mismo nombre (por ejemplo "Luz - diciembre"): mientras ese pago esté pendiente y venza pronto, el gasto fijo no se cuenta dos veces.</p>
+            </section>
           </div>
 
           <div id="fin-panel-comprar" class="fin-panel oculto">
@@ -266,6 +284,24 @@
       <div class="fin-dialogo-acciones">
         <button type="button" class="fin-btn" data-cerrar>Cancelar</button>
         <button type="submit" class="fin-btn fin-btn-primario">Guardar</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="dlg-gasto-fijo" class="fin-dialogo">
+    <form id="form-gasto-fijo">
+      <h4 id="gf-titulo">Nuevo gasto fijo</h4>
+      <p class="fin-sub">Un gasto que se repite todos los meses. El monto es un estimado: se usa para reservar plata por día.</p>
+      <label>Concepto
+        <input type="text" id="gf-concepto" maxlength="80" required placeholder="Luz, Internet, Alquiler…">
+      </label>
+      <label>Monto por mes
+        <input type="number" id="gf-monto" min="0" step="any" inputmode="decimal" required>
+      </label>
+      <p id="gf-error" class="error oculto"></p>
+      <div class="fin-dialogo-acciones">
+        <button type="button" class="fin-btn" data-cerrar>Cancelar</button>
+        <button type="submit" id="gf-guardar" class="fin-btn fin-btn-primario">Crear gasto fijo</button>
       </div>
     </form>
   </dialog>
