@@ -85,157 +85,18 @@ export async function renderizarSelectorLocal(contenedorEl, rol) {
   })
 }
 
+// El menú lateral lo arma sidebar.js: una sola definición para todas las páginas del Panel
+// (links, orden, colores y numeritos). Se carga solo en las páginas que tienen menú: la app del repartidor
+// (reparto.html) no lo tiene, así que no depende de ese archivo y sigue abriendo sin internet.
+const menuListo = document.querySelector('.sidebar-menu') ? import('./sidebar.js') : Promise.resolve(null)
+
 /**
- * Esconde del sidebar los <li> cuyo <a data-roles="..."> no incluya el rol actual.
- * Un link SIN atributo data-roles queda visible para cualquier rol logueado (ej. "Panel").
- * Se llama una sola vez, después de conocer el rol.
+ * Esconde del menú los links que el rol no puede ver (según data-roles) y deja los títulos con el nombre nuevo.
+ * Se llama una sola vez por página, después de conocer el rol.
  */
 export function aplicarVisibilidadSidebarPorRol(rol) {
-  document.querySelectorAll('.sidebar-menu a[data-roles]').forEach(link => {
-    const rolesPermitidos = link.dataset.roles.split(',').map(r => r.trim())
-    if (!rolesPermitidos.includes(rol)) {
-      const li = link.closest('li')
-      if (li) li.classList.add('oculto')
-    }
-  })
-  // Caja va primero: así queda antes de Finanzas y de Números.
-  agregarLinkCaja(rol)
-  agregarLinkViajes(rol)
-  agregarLinkFinanzas(rol)
-  agregarLinkRepartidores(rol)
-  agregarLinkInventario(rol)
+  menuListo.then((menu) => { if (menu) menu.aplicarRoles(rol) }).catch((e) => console.error('No se pudo armar el menú:', e))
   renombrarMercaderia()
-}
-
-/**
- * Caja la usan Dueño, Encargado y Mostrador. Hay páginas (ej. Compras) cuyo sidebar
- * quedó sin el link; en vez de copiarlo a mano en cada una, se agrega acá si falta.
- * Se ubica después de "Conversaciones" y antes de "Números", igual que en el Panel.
- */
-function agregarLinkCaja(rol) {
-  if (!['dueno', 'encargado', 'mostrador'].includes(rol)) return
-  const menu = document.querySelector('.sidebar-menu')
-  if (!menu || menu.querySelector('a[href="caja.html"]')) return
-
-  const li = document.createElement('li')
-  li.className = 'nav-item'
-  li.innerHTML = `
-    <a href="caja.html" class="nav-link" data-roles="dueno,encargado,mostrador">
-      <i class="nav-icon bi bi-cash-coin"></i>
-      <p>Caja</p>
-    </a>`
-
-  const numeros = menu.querySelector('a[href="metricas.html"]')?.closest('li')
-  const salir = menu.querySelector('#btn-salir')?.closest('li')
-  const referencia = numeros || salir
-  if (referencia) referencia.before(li)
-  else menu.appendChild(li)
-}
-
-/**
- * La página Finanzas es solo del Dueño. En vez de copiar su link a mano en el sidebar de cada
- * página, se agrega acá: aparece (antes de "Números") en toda página que llame a la función de
- * arriba, y solo si el rol es Dueño y la página todavía no tiene el link.
- */
-function agregarLinkFinanzas(rol) {
-  if (rol !== 'dueno') return
-  const menu = document.querySelector('.sidebar-menu')
-  if (!menu || menu.querySelector('a[href="finanzas.html"]')) return
-
-  const li = document.createElement('li')
-  li.className = 'nav-item'
-  li.innerHTML = `
-    <a href="finanzas.html" class="nav-link" data-roles="dueno">
-      <i class="nav-icon bi bi-bank"></i>
-      <p>Finanzas</p>
-    </a>`
-
-  const numeros = menu.querySelector('a[href="metricas.html"]')?.closest('li')
-  const salir = menu.querySelector('#btn-salir')?.closest('li')
-  const referencia = numeros || salir
-  if (referencia) referencia.before(li)
-  else menu.appendChild(li)
-}
-
-/** true si la página abierta es la del link (para dejarlo resaltado en el menú). */
-function esPaginaActual(href) {
-  return window.location.pathname.split('/').pop() === href
-}
-
-/**
- * La página Viajes (mapa y lista de los viajes de delivery activos) la usan Dueño, Encargado
- * y Mostrador. Igual que Caja, el link se agrega acá si la página todavía no lo tiene: queda
- * antes de "Números".
- */
-function agregarLinkViajes(rol) {
-  if (!['dueno', 'encargado', 'mostrador'].includes(rol)) return
-  const menu = document.querySelector('.sidebar-menu')
-  if (!menu || menu.querySelector('a[href="viajes.html"]')) return
-
-  const li = document.createElement('li')
-  li.className = 'nav-item'
-  li.innerHTML = `
-    <a href="viajes.html" class="nav-link${esPaginaActual('viajes.html') ? ' active' : ''}" data-roles="dueno,encargado,mostrador">
-      <i class="nav-icon bi bi-geo-alt"></i>
-      <p>Viajes</p>
-    </a>`
-
-  const numeros = menu.querySelector('a[href="metricas.html"]')?.closest('li')
-  const salir = menu.querySelector('#btn-salir')?.closest('li')
-  const referencia = numeros || salir
-  if (referencia) referencia.before(li)
-  else menu.appendChild(li)
-}
-
-/**
- * La página Repartidores (alta, turnos y pausa) es solo del Dueño. Igual que Finanzas,
- * el link se agrega acá si la página todavía no lo tiene: queda antes de "Números".
- */
-function agregarLinkRepartidores(rol) {
-  if (rol !== 'dueno') return
-  const menu = document.querySelector('.sidebar-menu')
-  if (!menu || menu.querySelector('a[href="repartidores.html"]')) return
-
-  const li = document.createElement('li')
-  li.className = 'nav-item'
-  li.innerHTML = `
-    <a href="repartidores.html" class="nav-link${esPaginaActual('repartidores.html') ? ' active' : ''}" data-roles="dueno">
-      <i class="nav-icon bi bi-bicycle"></i>
-      <p>Repartidores</p>
-    </a>`
-
-  const numeros = menu.querySelector('a[href="metricas.html"]')?.closest('li')
-  const salir = menu.querySelector('#btn-salir')?.closest('li')
-  const referencia = numeros || salir
-  if (referencia) referencia.before(li)
-  else menu.appendChild(li)
-}
-
-/**
- * Inventario lo ven Dueño, Encargado y Mostrador (la base ya oculta el costo al Mostrador).
- * Igual que Caja y Finanzas, se agrega acá si la página todavía no tiene el link. Se ubica
- * después de "Números" y antes de "Editar horario" (o, si no está, antes de "Cerrar sesión").
- */
-function agregarLinkInventario(rol) {
-  if (!['dueno', 'encargado', 'mostrador'].includes(rol)) return
-  const menu = document.querySelector('.sidebar-menu')
-  if (!menu || menu.querySelector('a[href="inventario.html"]')) return
-
-  const li = document.createElement('li')
-  li.className = 'nav-item'
-  li.innerHTML = `
-    <a href="inventario.html" class="nav-link" data-roles="dueno,encargado,mostrador">
-      <i class="nav-icon bi bi-clipboard-data"></i>
-      <p>Inventario</p>
-    </a>`
-
-  const numeros = menu.querySelector('a[href="metricas.html"]')?.closest('li')
-  const horario = menu.querySelector('a[href="horario.html"]')?.closest('li')
-  const salir = menu.querySelector('#btn-salir')?.closest('li')
-  if (numeros) numeros.after(li)
-  else if (horario) horario.before(li)
-  else if (salir) salir.before(li)
-  else menu.appendChild(li)
 }
 
 /**
