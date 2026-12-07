@@ -439,8 +439,11 @@ $('pre-form').addEventListener('submit', (e) => {
   if (peso != null && (!Number.isFinite(peso) || peso <= 0)) return error('El peso tiene que ser mayor a 0.')
   const prod = catalogo && catalogo.productos.find((p) => p.n === normalizar(nombre))
   const it = editando
-  if (prod) { it.producto_id = prod.id; it.producto_texto = prod.nombre; it.nuevo = false; if (!it.producto_id || it.candidatos || it.nuevo === false) aprenderAlias(it.frase, catalogoCrudo.productos.find((p) => p.id === prod.id)) }
-  else { it.producto_id = null; it.producto_texto = nombre; it.nuevo = true }
+  if (prod) {
+    const antesSinProducto = !it.producto_id || !!it.candidatos
+    it.producto_id = prod.id; it.producto_texto = prod.nombre; it.nuevo = false
+    if (antesSinProducto) aprenderAlias(it.frase, catalogoCrudo.productos.find((p) => p.id === prod.id)) // lo eligió a mano: se aprende
+  } else { it.producto_id = null; it.producto_texto = nombre; it.nuevo = true }
   it.candidatos = null
   it.disponible = !noHay
   it.precio = noHay ? null : precio

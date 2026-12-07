@@ -250,6 +250,7 @@ function interpretarSegmento(original, cat) {
     const buscado = buscarProducto(frase, cat)
     const baseFila = {
       texto_original: original.trim(),
+      frase, // lo que se dijo del producto, tal cual ("cebolla"): sirve para aprender alias
       producto_texto: buscado.nombre || capitalizar(frase) || '(sin nombre)',
       producto_id: buscado.producto_id || null,
       match: buscado.match,

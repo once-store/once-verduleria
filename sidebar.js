@@ -15,6 +15,7 @@ const MENU = [
   { href: 'admin-v2.html', icono: 'speedometer', texto: 'Panel' },
   { href: 'armado.html', icono: 'basket', texto: 'Pedidos', roles: EQUIPO, numerito: 'badge-armado-sidebar' },
   { href: 'compras.html', icono: 'box-seam', texto: 'Mercadería', roles: EQUIPO, numerito: 'badge-maduracion' },
+  { href: 'presupuestos.html', icono: 'journal-text', texto: 'Presupuestos', roles: DUENO },
   { href: 'inventario.html', icono: 'clipboard-data', texto: 'Inventario', roles: EQUIPO },
   { href: 'promociones.html', icono: 'tags', texto: 'Promociones', roles: EQUIPO },
   { href: 'clientes.html', icono: 'people', texto: 'Clientes', roles: EQUIPO },
