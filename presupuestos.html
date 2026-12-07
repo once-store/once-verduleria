@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#183D2E">
+<title>once · presupuestos</title>
+<link rel="preload" href="adminlte.min.css" as="style">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css">
+<link rel="stylesheet" href="adminlte.min.css">
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="once-adminlte-overrides.css">
+<link rel="stylesheet" href="horario.css?v=horario-ui-1">
+<style>
+  .pre-grande { width:100%; min-height:52px; font-size:17px; font-weight:600; }
+  .pre-fila { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; }
+  .pre-vc { padding:14px 12px; border:1px solid var(--borde, #dcdcd2); border-radius:12px; margin-bottom:10px; cursor:pointer; background:var(--fondo-tarjeta, #fff); }
+  .pre-vc:hover { background:rgba(24,61,46,.05); }
+  .pre-vc strong { font-size:16px; }
+  .pre-sub { font-size:13px; opacity:.75; }
+  .pre-chip { display:inline-block; font-size:12px; padding:2px 9px; border-radius:999px; background:#e8f1ec; color:#183D2E; margin-left:6px; white-space:nowrap; }
+  .pre-chip.aviso { background:#fff1d6; color:#7a4a00; }
+  .pre-chip.nuevo { background:#e3ecfa; color:#1b3d7a; }
+  .pre-chip.no { background:#f1e3e3; color:#7a2323; }
+  .pre-chip.ok { background:#183D2E; color:#fff; }
+  .pre-provs { display:flex; flex-wrap:wrap; gap:8px; margin:6px 0 12px; }
+  .pre-prov { min-height:44px; padding:8px 14px; border-radius:999px; border:1px solid #b9c8bf; background:#fff; font-size:15px; }
+  .pre-prov.sel { background:#183D2E; color:#fff; border-color:#183D2E; }
+  #pre-texto { width:100%; font-size:18px; line-height:1.35; padding:12px; border:1px solid #b9c8bf; border-radius:12px; min-height:92px; resize:vertical; }
+  .pre-acciones { display:flex; gap:10px; margin:10px 0 4px; }
+  .pre-acciones button { flex:1; min-height:52px; font-size:16px; font-weight:600; }
+  .pre-ayuda { font-size:13px; opacity:.7; margin:4px 0 0; }
+  .pre-mensaje { font-size:14px; padding:10px 12px; border-radius:10px; background:#fff6dd; color:#6a5200; margin-top:10px; }
+  .pre-item { border:1px solid var(--borde, #dcdcd2); border-radius:12px; padding:12px; margin-bottom:10px; background:var(--fondo-tarjeta, #fff); }
+  .pre-item.dudoso { border-color:#e0b24a; background:#fffaf0; }
+  .pre-item-cab { display:flex; align-items:flex-start; justify-content:space-between; gap:8px; }
+  .pre-item-nombre { font-size:16px; font-weight:700; }
+  .pre-precio { font-size:20px; font-weight:800; white-space:nowrap; }
+  .pre-detalle { font-size:13px; opacity:.8; margin-top:3px; }
+  .pre-antes { font-size:12.5px; margin-top:4px; color:#555; }
+  .pre-opciones { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; }
+  .pre-opcion { min-height:40px; padding:6px 12px; border-radius:999px; border:1px solid #d9b45a; background:#fff; font-size:14px; }
+  .pre-botones { display:flex; gap:14px; margin-top:8px; }
+  .pre-link { background:none; border:0; padding:6px 0; font-size:14px; color:#1F6B43; font-weight:600; }
+  .pre-link.rojo { color:#9b1c1c; }
+  .pre-estado { font-size:12.5px; }
+  #pre-dlg { border:0; border-radius:14px; padding:0; width:min(94vw, 440px); }
+  #pre-dlg::backdrop { background:rgba(0,0,0,.45); }
+  #pre-dlg form { padding:16px; }
+  #pre-dlg label { display:block; margin:8px 0 2px; font-size:13px; font-weight:600; }
+  #pre-dlg input[type=text], #pre-dlg input[type=number] { width:100%; font-size:17px; padding:10px; border:1px solid #b9c8bf; border-radius:10px; }
+  #pre-dlg .pre-dlg-botones { display:flex; gap:10px; margin-top:14px; }
+  #pre-dlg .pre-dlg-botones button { flex:1; min-height:48px; }
+  .pre-barra-sup { display:flex; align-items:center; justify-content:space-between; gap:10px; margin-bottom:10px; }
+</style>
+</head>
+<body class="layout-fixed sidebar-expand-lg bg-body-tertiary" data-bs-theme="light">
+
+<div id="vista-presupuestos" class="app-wrapper oculto">
+
+  <nav class="app-header navbar navbar-expand bg-body">
+    <div class="container-fluid">
+      <ul class="navbar-nav">
+        <li class="nav-item">
+          <a class="nav-link" data-lte-toggle="sidebar" href="#" role="button" aria-label="Mostrar/ocultar menú">
+            <i class="bi bi-list"></i>
+          </a>
+        </li>
+      </ul>
+    </div>
+  </nav>
+
+  <aside class="app-sidebar bg-body-secondary shadow" data-bs-theme="dark">
+    <div class="sidebar-brand">
+      <a href="admin-v2.html" class="brand-link">
+        <span class="brand-text fw-bold">once · panel</span>
+      </a>
+    </div>
+    <div class="sidebar-wrapper">
+      <nav class="mt-2" aria-label="Navegación principal">
+        <ul class="nav sidebar-menu flex-column" data-lte-toggle="treeview" data-accordion="false">
+          <li class="nav-item">
+            <a href="admin-v2.html" class="nav-link">
+              <i class="nav-icon bi bi-speedometer"></i>
+              <p>Panel</p>
+            </a>
+          </li>
+          <li class="nav-item mt-3">
+            <button id="btn-salir" class="nav-link btn btn-link text-start w-100">
+              <i class="nav-icon bi bi-box-arrow-left"></i>
+              <p>Cerrar sesión</p>
+            </button>
+          </li>
+        </ul>
+      </nav>
+    </div>
+  </aside>
+
+  <main class="app-main">
+    <div class="app-content-header">
+      <div class="container-fluid pag-cab">
+        <div>
+          <h3>Presupuestos</h3>
+          <p class="pag-descripcion">Los precios que te dan los proveedores del mercado. Solo es información: <strong>no mueve stock, ni pagos, ni compras</strong>.</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="app-content">
+      <div class="container-fluid pag-pagina">
+
+        <!-- ===== Lista de visitas ===== -->
+        <div id="pre-vista-lista">
+          <section class="pag-seccion">
+            <button type="button" id="pre-nueva" class="btn-primario pre-grande">+ Nueva visita al mayorista</button>
+            <div id="pre-pendientes" class="pre-mensaje oculto"></div>
+          </section>
+          <section class="pag-seccion">
+            <h4>Visitas anteriores</h4>
+            <div id="pre-lista"><p class="muted">Cargando…</p></div>
+          </section>
+        </div>
+
+        <!-- ===== Una visita ===== -->
+        <div id="pre-vista-visita" class="oculto">
+          <section class="pag-seccion">
+            <div class="pre-barra-sup">
+              <button type="button" id="pre-volver" class="pre-link">← Volver</button>
+              <span id="pre-estado" class="pre-estado"></span>
+            </div>
+            <label class="pre-sub" for="pre-fecha">Fecha</label>
+            <input type="date" id="pre-fecha" style="font-size:16px;padding:8px;border:1px solid #b9c8bf;border-radius:10px;">
+            <p class="pre-sub" style="margin:12px 0 0;">Proveedor</p>
+            <div id="pre-provs" class="pre-provs"></div>
+          </section>
+
+          <section class="pag-seccion">
+            <textarea id="pre-texto" rows="3" placeholder="Papa 11 mil y 14 mil&#10;Tomate 18 mil cajón&#10;Cebolla 12 mil" autocomplete="off" autocapitalize="sentences"></textarea>
+            <div class="pre-acciones">
+              <button type="button" id="pre-dictar" class="pre-grande oculto">🎤 Dictar</button>
+              <button type="button" id="pre-agregar" class="btn-primario">Agregar</button>
+            </div>
+            <p class="pre-ayuda" id="pre-ayuda">Escribí o dictá lo que te dicen: producto y precio. Podés poner varios renglones juntos. Si dictás con el micrófono del teclado, también sirve.</p>
+            <div id="pre-mensaje" class="pre-mensaje oculto"></div>
+          </section>
+
+          <section class="pag-seccion">
+            <div class="pre-fila"><h4 style="margin:0;">Renglones</h4><span id="pre-resumen" class="pre-sub"></span></div>
+            <div id="pre-items" style="margin-top:10px;"><p class="muted">Todavía no cargaste nada en esta visita.</p></div>
+          </section>
+
+          <section class="pag-seccion">
+            <div class="pre-acciones">
+              <button type="button" id="pre-cerrar" class="btn-primario">Cerrar visita</button>
+              <button type="button" id="pre-eliminar" class="pre-grande" style="color:#9b1c1c;">Eliminar visita</button>
+            </div>
+            <p class="pre-ayuda">Cerrar la visita no cambia nada más: queda guardada para comparar precios después. Se puede reabrir.</p>
+          </section>
+        </div>
+
+      </div>
+    </div>
+  </main>
+</div>
+
+<!-- Editar un renglón -->
+<dialog id="pre-dlg">
+  <form id="pre-form" method="dialog">
+    <h4 id="pre-dlg-titulo" style="margin:0 0 6px;">Editar renglón</h4>
+    <label for="pre-e-producto">Producto</label>
+    <input type="text" id="pre-e-producto" list="pre-catalogo" autocomplete="off" required>
+    <datalist id="pre-catalogo"></datalist>
+    <label for="pre-e-precio">Precio</label>
+    <input type="number" id="pre-e-precio" min="0" step="any" inputmode="decimal">
+    <label for="pre-e-pres">Presentación (bolsa, cajón, bulto…)</label>
+    <input type="text" id="pre-e-pres" list="pre-presentaciones" autocomplete="off">
+    <datalist id="pre-presentaciones"><option value="bolsa"><option value="cajón"><option value="bulto"><option value="caja"><option value="malla"><option value="atado"><option value="docena"><option value="maple"><option value="kilo"></datalist>
+    <label for="pre-e-peso">Peso en kg (si lo sabés)</label>
+    <input type="number" id="pre-e-peso" min="0" step="any" inputmode="decimal">
+    <label for="pre-e-cal">Calidad (primera, segunda, grande…)</label>
+    <input type="text" id="pre-e-cal" autocomplete="off">
+    <label for="pre-e-obs">Observación</label>
+    <input type="text" id="pre-e-obs" autocomplete="off">
+    <label style="display:flex;gap:8px;align-items:center;margin-top:12px;"><input type="checkbox" id="pre-e-nohay"> No hay / no tiene</label>
+    <p id="pre-e-error" class="error oculto"></p>
+    <div class="pre-dlg-botones">
+      <button type="button" id="pre-e-cancelar" class="pre-grande">Cancelar</button>
+      <button type="submit" class="btn-primario">Guardar</button>
+    </div>
+  </form>
+</dialog>
+
+<script src="adminlte.min.js"></script>
+<script type="module" src="presupuestos.js"></script>
+</body>
+</html>
