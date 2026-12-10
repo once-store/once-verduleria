@@ -129,8 +129,15 @@ $('pre-lista').addEventListener('click', (e) => {
 function mostrarVista(nombre) {
   $('pre-vista-lista').classList.toggle('oculto', nombre !== 'lista')
   $('pre-vista-visita').classList.toggle('oculto', nombre !== 'visita')
+  $('pre-vista-comparar').classList.toggle('oculto', nombre !== 'comparar')
+  $('pre-tabs').classList.toggle('oculto', nombre === 'visita')
+  $('pre-tab-visitas').classList.toggle('sel', nombre === 'lista')
+  $('pre-tab-comparar').classList.toggle('sel', nombre === 'comparar')
   window.scrollTo({ top: 0 })
 }
+
+$('pre-tab-visitas').addEventListener('click', () => { mostrarVista('lista'); cargarLista() })
+$('pre-tab-comparar').addEventListener('click', () => { mostrarVista('comparar'); cargarComparativo() })
 
 $('pre-nueva').addEventListener('click', () => {
   if (!catalogo) { mensaje('Todavía no se cargó el catálogo. Conectate a internet una vez y volvé a intentar.'); return }
@@ -268,7 +275,7 @@ function filaAItem(f) {
   return {
     id: uuid(), texto_original: f.texto_original, frase: f.frase, producto_id: f.producto_id, producto_texto: f.producto_texto,
     precio: f.precio, presentacion: f.presentacion, peso_kg: f.peso_kg, calidad: f.calidad, observacion: f.observacion,
-    disponible: f.disponible, a_revisar: f.a_revisar, nuevo: f.nuevo, candidatos: f.candidatos || null, sugerencia_precio: f.sugerencia_precio || null, motivos: f.motivos || []
+    disponible: f.disponible, a_revisar: f.a_revisar, nuevo: f.nuevo, preferido: !!f.preferido, candidatos: f.candidatos || null, sugerencia_precio: f.sugerencia_precio || null, motivos: f.motivos || []
   }
 }
 
@@ -333,7 +340,7 @@ function pintarItems() {
     const detalle = [i.presentacion, i.peso_kg ? `${i.peso_kg} kg` : null, i.calidad, i.observacion].filter(Boolean).map(esc).join(' · ')
     const kg = precioPorKg(i)
     const prev = (i.producto_id && anteriores[i.producto_id]) || []
-    const antes = prev.slice(0, 2).map((p) => `${money(p.precio)}${p.presentacion ? ' ' + esc(p.presentacion) : ''} · ${esc(p.proveedor)} · ${fechaCorta(p.fecha)}${p.precio_kg ? ` (≈ ${money(p.precio_kg)}/kg)` : ''}`).join(' | ')
+    const antes = prev.slice(0, 2).map((p) => `${money(p.precio)}${p.presentacion ? ' ' + esc(p.presentacion) : ''} · ${esc(p.proveedor)} · ${fechaCorta(p.fecha)}${p.precio_kg ? ` (≈ ${money(p.precio_kg)}/kg)` : ''}${p.preferido ? ' · te gustó' : ''}`).join(' | ')
     const opciones = i.candidatos && i.candidatos.length
       ? `<div class="pre-opciones">${i.candidatos.map((c) => `<button type="button" class="pre-opcion" data-elegir="${esc(i.id)}" data-prod="${esc(c.id)}">${esc(c.nombre)}</button>`).join('')}</div>` : ''
     const sugerencia = i.sugerencia_precio
@@ -344,6 +351,7 @@ function pintarItems() {
         <div class="pre-item-cab">
           <div>
             <span class="pre-item-nombre">${esc(i.producto_texto)}</span>
+            ${i.preferido ? '<span class="pre-chip ok">★ Preferido</span>' : ''}
             ${i.nuevo ? '<span class="pre-chip nuevo">Nuevo</span>' : ''}
             ${i.candidatos && i.candidatos.length ? '<span class="pre-chip aviso">¿Cuál?</span>' : ''}
             ${!i.disponible ? '<span class="pre-chip no">No hay</span>' : ''}
@@ -356,6 +364,7 @@ function pintarItems() {
         ${antes ? `<div class="pre-antes">Antes: ${antes}</div>` : ''}
         ${opciones}${sugerencia}
         <div class="pre-botones">
+          <button type="button" class="pre-gusta ${i.preferido ? 'on' : ''}" data-gusta="${esc(i.id)}">${i.preferido ? '★ Me gusta' : '☆ Me gusta'}</button>
           <button type="button" class="pre-link" data-editar="${esc(i.id)}">Editar</button>
           <button type="button" class="pre-link rojo" data-quitar="${esc(i.id)}">Quitar</button>
         </div>
@@ -366,7 +375,7 @@ function pintarItems() {
 $('pre-items').addEventListener('click', async (e) => {
   const btn = e.target.closest('button')
   if (!btn || !visita) return
-  const id = btn.dataset.elegir || btn.dataset.sug || btn.dataset.editar || btn.dataset.quitar
+  const id = btn.dataset.elegir || btn.dataset.sug || btn.dataset.editar || btn.dataset.quitar || btn.dataset.gusta
   const item = visita.items.find((x) => x.id === id)
   if (!item) return
   if (btn.dataset.elegir) {
@@ -376,6 +385,9 @@ $('pre-items').addEventListener('click', async (e) => {
     item.precio = item.sugerencia_precio; item.sugerencia_precio = null
     item.motivos = (item.motivos || []).filter((m) => !/^¿\$/.test(m))
     item.a_revisar = !!(item.candidatos && item.candidatos.length) || (item.motivos || []).length > 0
+    marcarCambio(); pintarItems()
+  } else if (btn.dataset.gusta) {
+    item.preferido = !item.preferido // "me gusta" de lo que viste HOY: cada visita es distinta
     marcarCambio(); pintarItems()
   } else if (btn.dataset.editar) {
     abrirEdicion(item)
@@ -453,6 +465,7 @@ $('pre-form').addEventListener('submit', (e) => {
   it.observacion = $('pre-e-obs').value.trim() || null
   it.sugerencia_precio = null
   it.motivos = []
+  it.preferido = it.preferido === true
   it.a_revisar = it.disponible && it.precio == null // revisado a mano: solo queda dudoso si falta el precio
   $('pre-dlg').close()
   editando = null
@@ -471,6 +484,138 @@ async function cargarAnteriores() {
   if (visita) pintarItems()
 }
 
+// ---------- Comparar proveedores ----------
+// De cada producto: TODOS los renglones de la última visita de cada proveedor en el período. Se compara por kilo cuando hay
+// peso en al menos dos proveedores; si no, solo entre envases iguales (cajón con cajón). Nunca se inventa un peso.
+let diasComp = 7
+let compFilas = null
+let compCuando = null
+
+async function cargarComparativo() {
+  $('pre-comp-lista').innerHTML = '<p class="muted">Cargando…</p>'
+  const { data, error } = await conTiempo(supabase.rpc('obtener_comparativo_presupuestos', { p_dias: diasComp }))
+  if (!error && Array.isArray(data)) {
+    compFilas = data; compCuando = new Date()
+    LS.set('comp_' + diasComp, { filas: data, en: compCuando.toISOString() })
+  } else {
+    const c = LS.get('comp_' + diasComp, null)
+    compFilas = c ? c.filas : null
+    compCuando = c ? new Date(c.en) : null
+  }
+  pintarComparativo()
+}
+
+function hace(fecha) {
+  const d = Math.round((Date.parse(hoyAR()) - Date.parse(String(fecha).slice(0, 10))) / 86400000)
+  return d <= 0 ? 'hoy' : d === 1 ? 'ayer' : `hace ${d} días`
+}
+const claveProv = (f) => f.proveedor_id || f.proveedor
+const pct = (a, b) => (b ? (a / b - 1) * 100 : null)
+const fmtPct = (p) => `${p > 0 ? '+' : ''}${Math.round(p)}%`
+
+function analizarGrupo(filas) {
+  const disp = filas.filter((f) => f.disponible && f.precio != null)
+  const conKg = disp.filter((f) => f.precio_kg != null)
+  let modo = null
+  let minv = null
+  let compara = new Set() // renglones que entran en la comparación
+  if (conKg.length >= 2 && new Set(conKg.map(claveProv)).size >= 2) {
+    modo = 'kg'
+    minv = Math.min(...conKg.map((f) => Number(f.precio_kg)))
+    conKg.forEach((f) => compara.add(f))
+  } else {
+    const porEnvase = new Map()
+    disp.forEach((f) => { const k = normalizar(f.presentacion || ''); if (k) porEnvase.set(k, [...(porEnvase.get(k) || []), f]) })
+    for (const lista of porEnvase.values()) {
+      if (new Set(lista.map(claveProv)).size >= 2) { modo = 'envase'; minv = Math.min(...lista.map((f) => Number(f.precio))); lista.forEach((f) => compara.add(f)); break }
+    }
+  }
+  const valor = (f) => (modo === 'kg' ? Number(f.precio_kg) : Number(f.precio))
+  filas.forEach((f) => {
+    f._c = { entra: compara.has(f), barato: false, sobre: null, falta: false, variacion: null }
+    if (compara.has(f)) { f._c.barato = valor(f) === minv; f._c.sobre = pct(valor(f), minv) }
+    else if (f.disponible && f.precio != null && f.precio_kg == null && modo) f._c.falta = true
+    // variación contra la vez anterior de ese proveedor (por kilo si se puede, si no, por precio y mismo envase)
+    if (f.precio_kg != null && f.anterior_precio_kg != null) f._c.variacion = pct(Number(f.precio_kg), Number(f.anterior_precio_kg))
+    else if (f.precio != null && f.anterior_precio != null && normalizar(f.presentacion || '') === normalizar(f.anterior_presentacion || '')) f._c.variacion = pct(Number(f.precio), Number(f.anterior_precio))
+  })
+  const valores = [...compara].map(valor)
+  const spread = valores.length >= 2 ? Math.max(...valores) / Math.min(...valores) - 1 : 0
+  // orden: los comparables por valor; después los demás
+  filas.sort((a, b) => (b._c.entra - a._c.entra) || (a._c.entra ? valor(a) - valor(b) : Number(b.disponible) - Number(a.disponible) || String(a.proveedor).localeCompare(b.proveedor)))
+  return { modo, minv, spread, comparable: !!modo }
+}
+
+function filaComparativoHtml(f, modo) {
+  const c = f._c
+  const detalle = [f.presentacion, f.peso_kg ? `${Number(f.peso_kg)} kg` : null, f.calidad, f.observacion].filter(Boolean).map(esc).join(' · ')
+  const gusto = f.preferido ? '<span class="pre-chip ok">★ Tu preferido</span>' : ''
+  const historia = !f.preferido && Number(f.veces_gusto) >= 1 && Number(f.veces_total) >= 2 ? `<span class="pre-chip">Te gustó ${f.veces_gusto} de ${f.veces_total} veces</span>` : (f.preferido && Number(f.veces_total) >= 2 ? `<span class="pre-chip">${f.veces_gusto} de ${f.veces_total} veces</span>` : '')
+  const barato = c.barato ? `<span class="pre-chip verde">${modo === 'kg' ? 'Más barato por kilo' : 'Más barato (mismo envase)'}</span>` : ''
+  const sobre = c.entra && !c.barato && c.sobre != null ? `<span class="pre-chip aviso">${fmtPct(c.sobre)} sobre el más barato</span>` : ''
+  const falta = c.falta ? `<span class="pre-chip aviso">Falta el peso para comparar</span> <button type="button" class="pre-link" data-ver-visita="${esc(f.visita_id)}">Completar</button>` : ''
+  const variacion = c.variacion != null && Math.abs(c.variacion) >= 1
+    ? `<span class="pre-chip ${c.variacion > 0 ? 'sube' : 'baja'}">${c.variacion > 0 ? '▲' : '▼'} ${fmtPct(c.variacion)} vs ${fechaCorta(f.anterior_fecha)}</span>` : ''
+  if (!f.disponible) {
+    return `<div class="pre-cfila nohay"><div><div class="pre-cprov">${esc(f.proveedor)}</div><div class="pre-cdet">No tenía · ${hace(f.fecha)}</div></div><div class="pre-ckg">—</div></div>`
+  }
+  return `
+    <div class="pre-cfila ${c.barato ? 'barato' : ''}">
+      <div>
+        <div class="pre-cprov">${esc(f.proveedor)}</div>
+        <div class="pre-cdet">${money(f.precio)}${detalle ? ' · ' + detalle : ''} · ${hace(f.fecha)}</div>
+        <div style="margin-top:4px;">${gusto}${historia}${barato}${sobre}${variacion}${falta}</div>
+      </div>
+      <div class="pre-ckg">${f.precio_kg != null ? money(f.precio_kg) + '<small>por kilo</small>' : '—<small>por kilo</small>'}</div>
+    </div>`
+}
+
+function pintarComparativo() {
+  const lista = $('pre-comp-lista')
+  const info = $('pre-comp-info')
+  if (!compFilas) { lista.innerHTML = '<p class="muted">No se pudo cargar el comparativo. Probá de nuevo con señal.</p>'; info.textContent = ''; return }
+  const grupos = new Map()
+  compFilas.forEach((f) => { const k = f.grupo || f.producto; if (!grupos.has(k)) grupos.set(k, []); grupos.get(k).push({ ...f }) })
+  const analizados = [...grupos.entries()].map(([k, filas]) => ({ k, filas, producto: filas[0].producto, enCatalogo: filas[0].en_catalogo, ...analizarGrupo(filas) }))
+  const soloComp = $('pre-solo-comp').checked
+  const q = normalizar($('pre-buscar').value)
+  analizados.sort((a, b) => (b.comparable - a.comparable) || (b.spread - a.spread) || a.producto.localeCompare(b.producto))
+  const visibles = analizados.filter((g) => (!soloComp || g.comparable) && (!q || normalizar(g.producto).includes(q)))
+  const nComp = analizados.filter((g) => g.comparable).length
+  info.textContent = `${nComp} de ${analizados.length} productos se pueden comparar${!navigator.onLine && compCuando ? ` · Sin conexión: datos de las ${compCuando.toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', hour12: false })}` : ''}.`
+  if (!analizados.length) { lista.innerHTML = '<p class="muted">Todavía no hay visitas en este período. Cargá una visita y vuelve acá.</p>'; return }
+  if (!visibles.length) { lista.innerHTML = `<p class="muted">${q ? 'Ningún producto coincide con la búsqueda.' : 'Ningún producto tiene dos proveedores con peso o envase igual todavía. Probá sacar "Solo comparables".'}</p>`; return }
+  lista.innerHTML = visibles.map((g) => {
+    const provs = new Set(g.filas.map(claveProv)).size
+    const barato = g.comparable ? g.filas.find((f) => f._c.barato) : null
+    const pref = g.filas.filter((f) => f.preferido && f._c.entra).sort((a, b) => (a._c.sobre ?? 0) - (b._c.sobre ?? 0))[0]
+    let resumen = ''
+    if (barato) {
+      resumen = `Más barato ${g.modo === 'kg' ? 'por kilo' : 'en el mismo envase'}: <strong>${esc(barato.proveedor)}</strong> (${money(g.modo === 'kg' ? barato.precio_kg : barato.precio)}${g.modo === 'kg' ? '/kg' : ''}).`
+      if (pref && pref !== barato) resumen += ` Tu preferido: <strong>${esc(pref.proveedor)}</strong>, ${money(g.modo === 'kg' ? pref.precio_kg - barato.precio_kg : pref.precio - barato.precio)}${g.modo === 'kg' ? ' más por kilo' : ' más'} (${fmtPct(pref._c.sobre)}).`
+      else if (pref && pref === barato) resumen += ' Tu preferido es además el más barato.'
+    } else if (g.filas.some((f) => f.preferido)) resumen = 'Tenés un preferido, pero todavía no hay con qué compararlo.'
+    return `
+      <div class="pre-grupo">
+        <div class="pre-grupo-cab"><strong>${esc(g.producto)}</strong><span class="pre-sub">${provs} ${provs === 1 ? 'proveedor' : 'proveedores'}${g.enCatalogo ? '' : ' · fuera del catálogo'}</span></div>
+        ${g.filas.map((f) => filaComparativoHtml(f, g.modo)).join('')}
+        ${resumen ? `<div class="pre-resumen-grupo">${resumen}</div>` : ''}
+      </div>`
+  }).join('')
+}
+
+document.querySelectorAll('.pre-dias').forEach((b) => b.addEventListener('click', () => {
+  diasComp = Number(b.dataset.dias)
+  document.querySelectorAll('.pre-dias').forEach((x) => x.classList.toggle('sel', x === b))
+  cargarComparativo()
+}))
+$('pre-buscar').addEventListener('input', pintarComparativo)
+$('pre-solo-comp').addEventListener('change', pintarComparativo)
+$('pre-comp-lista').addEventListener('click', (e) => {
+  const v = e.target.closest('[data-ver-visita]')
+  if (v) abrirVisita(v.dataset.verVisita)
+})
+
 // ---------- Guardado (primero en el celular, después en la base) ----------
 function marcarCambio() {
   visita.rev = (visita.rev || 0) + 1
@@ -486,7 +631,7 @@ function itemParaEnviar(i) {
   return {
     id: i.id, texto_original: i.texto_original || null, producto_id: i.producto_id || null, producto_texto: i.producto_texto,
     precio: i.precio == null ? null : i.precio, presentacion: i.presentacion || null, peso_kg: i.peso_kg == null ? null : i.peso_kg,
-    calidad: i.calidad || null, observacion: i.observacion || null, disponible: i.disponible !== false, a_revisar: !!i.a_revisar, nuevo: !!i.nuevo
+    calidad: i.calidad || null, observacion: i.observacion || null, disponible: i.disponible !== false, a_revisar: !!i.a_revisar, nuevo: !!i.nuevo, preferido: !!i.preferido
   }
 }
 

@@ -52,7 +52,8 @@ function leerNumeroPalabras(pal, i) {
 }
 
 // ---------- Vocabulario ----------
-const CONECTORES = new Set(['y', 'e', 'o', 'u', 'a', 'de', 'del', 'la', 'el', 'los', 'las', 'un', 'una', 'por', 'x', 'con', 'en', 'al', 'hasta', 'entre', 'son', 'es'])
+const PALABRAS_GUSTA = new Set(['gusta', 'gusto', 'preferido', 'preferida', 'favorito', 'favorita', 'recomendado', 'recomendada'])
+const CONECTORES = new Set(['me', 'esta', 'estan', 'y', 'e', 'o', 'u', 'a', 'de', 'del', 'la', 'el', 'los', 'las', 'un', 'una', 'por', 'x', 'con', 'en', 'al', 'hasta', 'entre', 'son', 'es'])
 const RELLENO = new Set(['tenes', 'tienes', 'tengo', 'tiene', 'tienen', 'hay', 'esta', 'estan', 'precio', 'vale', 'valen', 'sale', 'salen', 'quedan', 'queda', 'kilo', 'kilos', 'a', 'de', 'del', 'el', 'la', 'los', 'las', 'un', 'una', 'y', 'e', 'o', 'le', 'te', 'me', 'ahora', 'hoy', 'bueno', 'despues', 'tambien', 'luego', 'otra', 'otro'])
 const PRESENTACIONES = {
   cajon: 'cajón', cajones: 'cajón', caja: 'caja', cajas: 'caja', bolsa: 'bolsa', bolsas: 'bolsa', bolson: 'bolsón', bolsones: 'bolsón',
@@ -184,8 +185,9 @@ const capitalizar = (s) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s)
 
 // ---------- Interpretación ----------
 function clasificarPost(post) {
-  const res = { presentacion: null, calidad: [], sobrantes: [] }
+  const res = { presentacion: null, calidad: [], sobrantes: [], preferido: false }
   post.forEach((w) => {
+    if (PALABRAS_GUSTA.has(w)) { res.preferido = true; return } // "me gusta", "es el preferido"
     if (CONECTORES.has(w)) return
     if (w in PRESENTACIONES) { res.presentacion = res.presentacion || PRESENTACIONES[w]; return }
     if (CALIDADES.has(w)) { res.calidad.push(w); return }
@@ -227,13 +229,13 @@ function interpretarSegmento(original, cat) {
       let corte = post.length
       for (let k = post.length - 1; k >= 0; k--) {
         const w = post[k]
-        if (CONECTORES.has(w) || w in PRESENTACIONES || CALIDADES.has(w)) break
+        if (CONECTORES.has(w) || w in PRESENTACIONES || CALIDADES.has(w) || PALABRAS_GUSTA.has(w)) break
         corte = k
       }
       if (corte < post.length) { siguiente = post.slice(corte); post = post.slice(0, corte) }
     }
     const cl = clasificarPost(post)
-    cur.precios.push({ valor: pr.valor, mil: pr.mil, peso: pr.peso, presentacion: cl.presentacion, calidad: cl.calidad, obs: esUltimo ? cl.sobrantes : [] })
+    cur.precios.push({ valor: pr.valor, mil: pr.mil, peso: pr.peso, presentacion: cl.presentacion, calidad: cl.calidad, preferido: cl.preferido, obs: esUltimo ? cl.sobrantes : [] })
     if (siguiente) { finales.push(cur); cur = { palabras: siguiente, precios: [] } }
   })
   finales.push(cur)
@@ -242,7 +244,7 @@ function interpretarSegmento(original, cat) {
   finales.forEach((grp) => {
     // presentaciones o calidades dichas ANTES del precio ("cajón de tomate", "papa de primera")
     const previo = clasificarPost(grp.palabras)
-    let palabras = grp.palabras.filter((w) => !(w in PRESENTACIONES) && !CALIDADES.has(w))
+    let palabras = grp.palabras.filter((w) => !(w in PRESENTACIONES) && !CALIDADES.has(w) && !PALABRAS_GUSTA.has(w))
     const noHay = RE_NO_HAY.test(norm) && grp.precios.length === 0
     palabras = limpiarFrase(palabras.filter((w) => !['no', 'hay', 'tiene', 'tienen', 'tengo', 'stock', 'sin', 'agotado', 'agotada', 'trajo', 'vino', 'llego'].includes(w) || !noHay))
     const frase = palabras.join(' ')
@@ -257,7 +259,7 @@ function interpretarSegmento(original, cat) {
       candidatos: buscado.candidatos || null,
       nuevo: buscado.match === 'ninguno',
       disponible: true,
-      presentacion: null, peso_kg: null, calidad: null, observacion: null, precio: null
+      presentacion: null, peso_kg: null, calidad: null, observacion: null, precio: null, preferido: false
     }
     const aRevisarBase = []
     if (buscado.match === 'familia') aRevisarBase.push('¿Cuál de estos es?')
@@ -285,6 +287,7 @@ function interpretarSegmento(original, cat) {
         sugerencia_precio: sugerencia,
         presentacion: p.presentacion || previo.presentacion || null,
         peso_kg: p.peso || grp.pesoPrevio || null,
+        preferido: !!(p.preferido || previo.preferido),
         calidad: [...p.calidad, ...previo.calidad].filter((v, i, a) => a.indexOf(v) === i).join(' ') || null,
         observacion: p.obs && p.obs.length ? p.obs.join(' ') : null,
         a_revisar: motivos.length > 0,
