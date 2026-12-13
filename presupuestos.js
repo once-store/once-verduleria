@@ -275,7 +275,7 @@ function filaAItem(f) {
   return {
     id: uuid(), texto_original: f.texto_original, frase: f.frase, producto_id: f.producto_id, producto_texto: f.producto_texto,
     precio: f.precio, presentacion: f.presentacion, peso_kg: f.peso_kg, calidad: f.calidad, observacion: f.observacion,
-    disponible: f.disponible, a_revisar: f.a_revisar, nuevo: f.nuevo, preferido: !!f.preferido, candidatos: f.candidatos || null, sugerencia_precio: f.sugerencia_precio || null, motivos: f.motivos || []
+    disponible: f.disponible, a_revisar: f.a_revisar, nuevo: f.nuevo, preferido: !!f.preferido, estrellas: f.estrellas || (f.preferido ? 3 : null), candidatos: f.candidatos || null, sugerencia_precio: f.sugerencia_precio || null, motivos: f.motivos || []
   }
 }
 
@@ -332,6 +332,7 @@ function precioPorKg(i) { return i.precio != null && i.peso_kg ? i.precio / i.pe
 
 function pintarItems() {
   const items = visita.items
+  items.forEach((i) => { if (i.estrellas == null && i.preferido) i.estrellas = 3 })
   const dudosos = items.filter((i) => i.a_revisar).length
   $('pre-resumen').textContent = items.length ? `${items.length} ${items.length === 1 ? 'renglón' : 'renglones'}${dudosos ? ` · ${dudosos} por revisar` : ''}` : ''
   pintarBotonCerrar()
@@ -351,7 +352,7 @@ function pintarItems() {
         <div class="pre-item-cab">
           <div>
             <span class="pre-item-nombre">${esc(i.producto_texto)}</span>
-            ${i.preferido ? '<span class="pre-chip ok">★ Preferido</span>' : ''}
+            ${i.estrellas ? `<span class="pre-chip ok">${'★'.repeat(i.estrellas)} ${['', 'Floja', 'Normal', 'Muy buena'][i.estrellas]}</span>` : ''}
             ${i.nuevo ? '<span class="pre-chip nuevo">Nuevo</span>' : ''}
             ${i.candidatos && i.candidatos.length ? '<span class="pre-chip aviso">¿Cuál?</span>' : ''}
             ${!i.disponible ? '<span class="pre-chip no">No hay</span>' : ''}
@@ -363,8 +364,9 @@ function pintarItems() {
         ${motivos ? `<div class="pre-detalle" style="color:#7a4a00;">${motivos}</div>` : ''}
         ${antes ? `<div class="pre-antes">Antes: ${antes}</div>` : ''}
         ${opciones}${sugerencia}
-        <div class="pre-botones">
-          <button type="button" class="pre-gusta ${i.preferido ? 'on' : ''}" data-gusta="${esc(i.id)}">${i.preferido ? '★ Me gusta' : '☆ Me gusta'}</button>
+        <div class="pre-estrellas" role="group" aria-label="Calidad de ${esc(i.producto_texto)}">
+          ${[1,2,3].map((n) => `<button type="button" class="pre-estrella ${i.estrellas >= n ? 'on' : ''}" data-estrella="${esc(i.id)}" data-valor="${n}" aria-label="${n} estrella${n > 1 ? 's' : ''}: ${['','floja','normal','muy buena'][n]}" aria-pressed="${i.estrellas === n}">${i.estrellas >= n ? '★' : '☆'}</button>`).join('')}
+        </div>
           <button type="button" class="pre-link" data-editar="${esc(i.id)}">Editar</button>
           <button type="button" class="pre-link rojo" data-quitar="${esc(i.id)}">Quitar</button>
         </div>
@@ -375,7 +377,7 @@ function pintarItems() {
 $('pre-items').addEventListener('click', async (e) => {
   const btn = e.target.closest('button')
   if (!btn || !visita) return
-  const id = btn.dataset.elegir || btn.dataset.sug || btn.dataset.editar || btn.dataset.quitar || btn.dataset.gusta
+  const id = btn.dataset.elegir || btn.dataset.sug || btn.dataset.editar || btn.dataset.quitar || btn.dataset.estrella
   const item = visita.items.find((x) => x.id === id)
   if (!item) return
   if (btn.dataset.elegir) {
@@ -386,8 +388,9 @@ $('pre-items').addEventListener('click', async (e) => {
     item.motivos = (item.motivos || []).filter((m) => !/^¿\$/.test(m))
     item.a_revisar = !!(item.candidatos && item.candidatos.length) || (item.motivos || []).length > 0
     marcarCambio(); pintarItems()
-  } else if (btn.dataset.gusta) {
-    item.preferido = !item.preferido // "me gusta" de lo que viste HOY: cada visita es distinta
+  } else if (btn.dataset.estrella) {
+    item.estrellas = item.estrellas === Number(btn.dataset.valor) ? null : Number(btn.dataset.valor)
+    item.preferido = item.estrellas === 3 // compatibilidad con visitas y versiones anteriores
     marcarCambio(); pintarItems()
   } else if (btn.dataset.editar) {
     abrirEdicion(item)
@@ -488,6 +491,7 @@ async function cargarAnteriores() {
 // De cada producto: TODOS los renglones de la última visita de cada proveedor en el período. Se compara por kilo cuando hay
 // peso en al menos dos proveedores; si no, solo entre envases iguales (cajón con cajón). Nunca se inventa un peso.
 let diasComp = 7
+let prioridadComp = LS.get('prioridad_comp', 'precio')
 let compFilas = null
 let compCuando = null
 
@@ -531,6 +535,7 @@ function analizarGrupo(filas) {
     }
   }
   const valor = (f) => (modo === 'kg' ? Number(f.precio_kg) : Number(f.precio))
+  const estrellas = (f) => Number(f.estrellas_promedio_3 ?? f.estrellas) || 0
   filas.forEach((f) => {
     f._c = { entra: compara.has(f), barato: false, sobre: null, falta: false, variacion: null }
     if (compara.has(f)) { f._c.barato = valor(f) === minv; f._c.sobre = pct(valor(f), minv) }
@@ -542,15 +547,23 @@ function analizarGrupo(filas) {
   const valores = [...compara].map(valor)
   const spread = valores.length >= 2 ? Math.max(...valores) / Math.min(...valores) - 1 : 0
   // orden: los comparables por valor; después los demás
-  filas.sort((a, b) => (b._c.entra - a._c.entra) || (a._c.entra ? valor(a) - valor(b) : Number(b.disponible) - Number(a.disponible) || String(a.proveedor).localeCompare(b.proveedor)))
+  filas.sort((a, b) => {
+    if (b._c.entra !== a._c.entra) return Number(b._c.entra) - Number(a._c.entra)
+    if (!a._c.entra) return Number(b.disponible) - Number(a.disponible) || String(a.proveedor).localeCompare(b.proveedor)
+    if (prioridadComp === 'calidad' && estrellas(a) !== estrellas(b)) return estrellas(b) - estrellas(a)
+    const diferencia = Math.abs(valor(a) - valor(b)) / Math.max(Math.min(valor(a), valor(b)), 1)
+    if (prioridadComp === 'precio' && diferencia <= .05 && estrellas(a) !== estrellas(b)) return estrellas(b) - estrellas(a)
+    return valor(a) - valor(b)
+  })
   return { modo, minv, spread, comparable: !!modo }
 }
 
 function filaComparativoHtml(f, modo) {
   const c = f._c
   const detalle = [f.presentacion, f.peso_kg ? `${Number(f.peso_kg)} kg` : null, f.calidad, f.observacion].filter(Boolean).map(esc).join(' · ')
-  const gusto = f.preferido ? '<span class="pre-chip ok">★ Tu preferido</span>' : ''
-  const historia = !f.preferido && Number(f.veces_gusto) >= 1 && Number(f.veces_total) >= 2 ? `<span class="pre-chip">Te gustó ${f.veces_gusto} de ${f.veces_total} veces</span>` : (f.preferido && Number(f.veces_total) >= 2 ? `<span class="pre-chip">${f.veces_gusto} de ${f.veces_total} veces</span>` : '')
+  const promedio = f.estrellas_promedio_3 == null ? null : Number(f.estrellas_promedio_3)
+  const estrellasActuales = f.estrellas == null ? null : Number(f.estrellas)
+  const calidad = promedio != null ? `<span class="pre-chip ok">Promedio ${promedio.toFixed(1)} / 3 · ${Number(f.visitas_calificadas_3 || 0)} visitas</span>` : (estrellasActuales ? `<span class="pre-chip ok">${'★'.repeat(estrellasActuales)} hoy</span>` : '<span class="pre-chip">Sin calificar</span>')
   const barato = c.barato ? `<span class="pre-chip verde">${modo === 'kg' ? 'Más barato por kilo' : 'Más barato (mismo envase)'}</span>` : ''
   const sobre = c.entra && !c.barato && c.sobre != null ? `<span class="pre-chip aviso">${fmtPct(c.sobre)} sobre el más barato</span>` : ''
   const falta = c.falta ? `<span class="pre-chip aviso">Falta el peso para comparar</span> <button type="button" class="pre-link" data-ver-visita="${esc(f.visita_id)}">Completar</button>` : ''
@@ -564,7 +577,7 @@ function filaComparativoHtml(f, modo) {
       <div>
         <div class="pre-cprov">${esc(f.proveedor)}</div>
         <div class="pre-cdet">${money(f.precio)}${detalle ? ' · ' + detalle : ''} · ${hace(f.fecha)}</div>
-        <div style="margin-top:4px;">${gusto}${historia}${barato}${sobre}${variacion}${falta}</div>
+        <div style="margin-top:4px;">${calidad}${barato}${sobre}${variacion}${falta}</div>
       </div>
       <div class="pre-ckg">${f.precio_kg != null ? money(f.precio_kg) + '<small>por kilo</small>' : '—<small>por kilo</small>'}</div>
     </div>`
@@ -588,13 +601,13 @@ function pintarComparativo() {
   lista.innerHTML = visibles.map((g) => {
     const provs = new Set(g.filas.map(claveProv)).size
     const barato = g.comparable ? g.filas.find((f) => f._c.barato) : null
-    const pref = g.filas.filter((f) => f.preferido && f._c.entra).sort((a, b) => (a._c.sobre ?? 0) - (b._c.sobre ?? 0))[0]
+    const pref = g.filas.filter((f) => (f.estrellas_promedio_3 != null || f.estrellas != null) && f._c.entra).sort((a, b) => (Number(b.estrellas_promedio_3 ?? b.estrellas) - Number(a.estrellas_promedio_3 ?? a.estrellas)) || ((a._c.sobre ?? 0) - (b._c.sobre ?? 0)))[0]
     let resumen = ''
     if (barato) {
       resumen = `Más barato ${g.modo === 'kg' ? 'por kilo' : 'en el mismo envase'}: <strong>${esc(barato.proveedor)}</strong> (${money(g.modo === 'kg' ? barato.precio_kg : barato.precio)}${g.modo === 'kg' ? '/kg' : ''}).`
-      if (pref && pref !== barato) resumen += ` Tu preferido: <strong>${esc(pref.proveedor)}</strong>, ${money(g.modo === 'kg' ? pref.precio_kg - barato.precio_kg : pref.precio - barato.precio)}${g.modo === 'kg' ? ' más por kilo' : ' más'} (${fmtPct(pref._c.sobre)}).`
-      else if (pref && pref === barato) resumen += ' Tu preferido es además el más barato.'
-    } else if (g.filas.some((f) => f.preferido)) resumen = 'Tenés un preferido, pero todavía no hay con qué compararlo.'
+      if (pref && pref !== barato) resumen += ` Mejor calificado: <strong>${esc(pref.proveedor)}</strong>, ${money(g.modo === 'kg' ? pref.precio_kg - barato.precio_kg : pref.precio - barato.precio)}${g.modo === 'kg' ? ' más por kilo' : ' más'} (${fmtPct(pref._c.sobre)}).`
+      else if (pref && pref === barato) resumen += ' El mejor calificado también es el más barato.'
+    } else if (g.filas.some((f) => f.estrellas || f.estrellas_promedio_3 != null)) resumen = 'Hay calificaciones, pero todavía no hay con qué comparar precios.'
     return `
       <div class="pre-grupo">
         <div class="pre-grupo-cab"><strong>${esc(g.producto)}</strong><span class="pre-sub">${provs} ${provs === 1 ? 'proveedor' : 'proveedores'}${g.enCatalogo ? '' : ' · fuera del catálogo'}</span></div>
@@ -611,6 +624,13 @@ document.querySelectorAll('.pre-dias').forEach((b) => b.addEventListener('click'
 }))
 $('pre-buscar').addEventListener('input', pintarComparativo)
 $('pre-solo-comp').addEventListener('change', pintarComparativo)
+document.querySelectorAll('[data-prioridad]').forEach((b) => b.addEventListener('click', () => {
+  prioridadComp = b.dataset.prioridad
+  LS.set('prioridad_comp', prioridadComp)
+  document.querySelectorAll('[data-prioridad]').forEach((x) => x.classList.toggle('sel', x === b))
+  pintarComparativo()
+}))
+document.querySelectorAll('[data-prioridad]').forEach((x) => x.classList.toggle('sel', x.dataset.prioridad === prioridadComp))
 $('pre-comp-lista').addEventListener('click', (e) => {
   const v = e.target.closest('[data-ver-visita]')
   if (v) abrirVisita(v.dataset.verVisita)
@@ -631,7 +651,7 @@ function itemParaEnviar(i) {
   return {
     id: i.id, texto_original: i.texto_original || null, producto_id: i.producto_id || null, producto_texto: i.producto_texto,
     precio: i.precio == null ? null : i.precio, presentacion: i.presentacion || null, peso_kg: i.peso_kg == null ? null : i.peso_kg,
-    calidad: i.calidad || null, observacion: i.observacion || null, disponible: i.disponible !== false, a_revisar: !!i.a_revisar, nuevo: !!i.nuevo, preferido: !!i.preferido
+    calidad: i.calidad || null, observacion: i.observacion || null, disponible: i.disponible !== false, a_revisar: !!i.a_revisar, nuevo: !!i.nuevo, preferido: i.estrellas === 3 || !!i.preferido, estrellas: i.estrellas || null
   }
 }
 
