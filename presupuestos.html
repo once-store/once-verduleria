@@ -54,8 +54,12 @@
   .pre-tabs { display:flex; gap:8px; margin-bottom:12px; }
   .pre-tab { flex:1; min-height:46px; border-radius:12px; border:1px solid #b9c8bf; background:#fff; font-size:16px; font-weight:600; }
   .pre-tab.sel { background:#183D2E; color:#fff; border-color:#183D2E; }
-  .pre-gusta { min-height:40px; padding:6px 12px; border-radius:999px; border:1px solid #b9c8bf; background:#fff; font-size:14px; font-weight:600; }
-  .pre-gusta.on { background:#fff1c9; border-color:#d9b45a; color:#6a4a00; }
+  .pre-estrellas { display:flex; align-items:center; gap:4px; margin-top:8px; }
+  .pre-estrella { min-width:44px; min-height:44px; border:1px solid #b9c8bf; border-radius:10px; background:#fff; color:#777; font-size:23px; }
+  .pre-estrella.on { color:#8a5a00; background:#fff1c9; border-color:#d9b45a; }
+  .pre-escala { font-size:12px; opacity:.75; margin:3px 0 0; }
+  .pre-prioridad { min-height:40px; padding:6px 12px; border:1px solid #b9c8bf; border-radius:999px; background:#fff; font-size:14px; }
+  .pre-prioridad.sel { background:#183D2E; color:#fff; border-color:#183D2E; }
   .pre-controles { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom:10px; }
   .pre-dias { min-height:40px; padding:6px 14px; border-radius:999px; border:1px solid #b9c8bf; background:#fff; font-size:14px; }
   .pre-dias.sel { background:#183D2E; color:#fff; border-color:#183D2E; }
@@ -158,6 +162,10 @@
               <button type="button" class="pre-dias sel" data-dias="7">7 días</button>
               <button type="button" class="pre-dias" data-dias="30">30 días</button>
             </div>
+            <div class="pre-controles" role="group" aria-label="Prioridad de comparación">
+              <span class="pre-sub">Priorizar:</span><button type="button" class="pre-prioridad sel" data-prioridad="precio">Precio</button><button type="button" class="pre-prioridad" data-prioridad="calidad">Calidad</button>
+            </div>
+            <p class="pre-sub" style="margin:-6px 0 10px;">Con prioridad precio, la calidad desempata si los precios difieren hasta 5%. Con prioridad calidad, el precio desempata. Sin puntaje combinado.</p>
             <div class="pre-controles">
               <input type="search" id="pre-buscar" placeholder="Buscar producto…" autocomplete="off">
               <label style="display:flex;gap:6px;align-items:center;font-size:14px;"><input type="checkbox" id="pre-solo-comp" checked> Solo comparables</label>
@@ -192,6 +200,7 @@
 
           <section class="pag-seccion">
             <div class="pre-fila"><h4 style="margin:0;">Renglones</h4><span id="pre-resumen" class="pre-sub"></span></div>
+            <p class="pre-escala">Calidad: ★ floja · ★★ normal · ★★★ muy buena. Tocá la misma calificación para quitarla.</p>
             <div id="pre-items" style="margin-top:10px;"><p class="muted">Todavía no cargaste nada en esta visita.</p></div>
           </section>
 
