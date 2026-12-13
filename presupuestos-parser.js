@@ -53,6 +53,7 @@ function leerNumeroPalabras(pal, i) {
 
 // ---------- Vocabulario ----------
 const PALABRAS_GUSTA = new Set(['gusta', 'gusto', 'preferido', 'preferida', 'favorito', 'favorita', 'recomendado', 'recomendada'])
+const ESTRELLAS = { una: 1, un: 1, uno: 1, dos: 2, tres: 3, floja: 1, normal: 2, 'muy buena': 3 }
 const CONECTORES = new Set(['me', 'esta', 'estan', 'y', 'e', 'o', 'u', 'a', 'de', 'del', 'la', 'el', 'los', 'las', 'un', 'una', 'por', 'x', 'con', 'en', 'al', 'hasta', 'entre', 'son', 'es'])
 const RELLENO = new Set(['tenes', 'tienes', 'tengo', 'tiene', 'tienen', 'hay', 'esta', 'estan', 'precio', 'vale', 'valen', 'sale', 'salen', 'quedan', 'queda', 'kilo', 'kilos', 'a', 'de', 'del', 'el', 'la', 'los', 'las', 'un', 'una', 'y', 'e', 'o', 'le', 'te', 'me', 'ahora', 'hoy', 'bueno', 'despues', 'tambien', 'luego', 'otra', 'otro'])
 const PRESENTACIONES = {
@@ -76,6 +77,10 @@ function tokenizar(textoNorm) {
   for (let i = 0; i < pal.length; i++) {
     const w = pal[i]
     let m
+    if ((m = /^(1|2|3|4|5)$/.exec(w)) && /^(estrella|estrellas)$/.test(pal[i + 1] || '')) { toks.push({ t: 'estrella', valor: Number(m[1]) }); i++; continue }
+    if (/^(una|un|uno|dos|tres)$/.test(w) && /^(estrella|estrellas)$/.test(pal[i + 1] || '')) { toks.push({ t: 'estrella', valor: ({ una: 1, un: 1, uno: 1, dos: 2, tres: 3 })[w] }); i++; continue }
+    if (w === 'muy' && pal[i + 1] === 'buena') { toks.push({ t: 'estrella', valor: 3 }); i++; continue }
+    if (w === 'floja' || w === 'normal') { toks.push({ t: 'estrella', valor: w === 'floja' ? 1 : 2 }); continue }
     if ((m = /^(\d+(?:\.\d+)?)k$/.exec(w))) { toks.push({ t: 'num', valor: Number(m[1]) * 1000, mil: true }); continue }
     if (/^\d+(?:\.\d+)?$/.test(w)) {
       let valor = Number(w), mil = false, saltar = 0
@@ -185,9 +190,11 @@ const capitalizar = (s) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s)
 
 // ---------- Interpretación ----------
 function clasificarPost(post) {
-  const res = { presentacion: null, calidad: [], sobrantes: [], preferido: false }
+  const res = { presentacion: null, calidad: [], sobrantes: [], preferido: false, estrellas: null }
   post.forEach((w) => {
-    if (PALABRAS_GUSTA.has(w)) { res.preferido = true; return } // "me gusta", "es el preferido"
+    if (PALABRAS_GUSTA.has(w)) { res.preferido = true; res.estrellas = 3; return }
+    if (/^estrella_[123]$/.test(w)) { res.estrellas = Number(w.slice(-1)); return }
+    if (/^estrella_[45]$/.test(w)) { res.sobrantes.push('calificación fuera de escala (usar 1 a 3)'); return }
     if (CONECTORES.has(w)) return
     if (w in PRESENTACIONES) { res.presentacion = res.presentacion || PRESENTACIONES[w]; return }
     if (CALIDADES.has(w)) { res.calidad.push(w); return }
@@ -211,7 +218,8 @@ function interpretarSegmento(original, cat) {
   let ultimoPrecio = null
 
   toks.forEach((tk) => {
-    if (tk.t === 'num') { ultimoPrecio = { valor: tk.valor, mil: tk.mil, post: [], peso: null }; origen.precios.push(ultimoPrecio) }
+    if (tk.t === 'estrella') { const destino = ultimoPrecio ? ultimoPrecio.post : origen.palabras; destino.push(`estrella_${tk.valor}`) }
+    else if (tk.t === 'num') { ultimoPrecio = { valor: tk.valor, mil: tk.mil, post: [], peso: null }; origen.precios.push(ultimoPrecio) }
     else if (tk.t === 'peso') { if (ultimoPrecio) ultimoPrecio.peso = tk.valor; else origen.pesoPrevio = tk.valor }
     else if (origen.precios.length === 0) origen.palabras.push(tk.w)
     else ultimoPrecio.post.push(tk.w)
@@ -235,7 +243,7 @@ function interpretarSegmento(original, cat) {
       if (corte < post.length) { siguiente = post.slice(corte); post = post.slice(0, corte) }
     }
     const cl = clasificarPost(post)
-    cur.precios.push({ valor: pr.valor, mil: pr.mil, peso: pr.peso, presentacion: cl.presentacion, calidad: cl.calidad, preferido: cl.preferido, obs: esUltimo ? cl.sobrantes : [] })
+    cur.precios.push({ valor: pr.valor, mil: pr.mil, peso: pr.peso, presentacion: cl.presentacion, calidad: cl.calidad, preferido: cl.preferido, estrellas: cl.estrellas, obs: esUltimo ? cl.sobrantes : [] })
     if (siguiente) { finales.push(cur); cur = { palabras: siguiente, precios: [] } }
   })
   finales.push(cur)
@@ -244,7 +252,7 @@ function interpretarSegmento(original, cat) {
   finales.forEach((grp) => {
     // presentaciones o calidades dichas ANTES del precio ("cajón de tomate", "papa de primera")
     const previo = clasificarPost(grp.palabras)
-    let palabras = grp.palabras.filter((w) => !(w in PRESENTACIONES) && !CALIDADES.has(w) && !PALABRAS_GUSTA.has(w))
+    let palabras = grp.palabras.filter((w) => !(w in PRESENTACIONES) && !CALIDADES.has(w) && !PALABRAS_GUSTA.has(w) && !/^estrella_[1-5]$/.test(w))
     const noHay = RE_NO_HAY.test(norm) && grp.precios.length === 0
     palabras = limpiarFrase(palabras.filter((w) => !['no', 'hay', 'tiene', 'tienen', 'tengo', 'stock', 'sin', 'agotado', 'agotada', 'trajo', 'vino', 'llego'].includes(w) || !noHay))
     const frase = palabras.join(' ')
@@ -259,7 +267,7 @@ function interpretarSegmento(original, cat) {
       candidatos: buscado.candidatos || null,
       nuevo: buscado.match === 'ninguno',
       disponible: true,
-      presentacion: null, peso_kg: null, calidad: null, observacion: null, precio: null, preferido: false
+      presentacion: null, peso_kg: null, calidad: null, observacion: null, precio: null, preferido: false, estrellas: null
     }
     const aRevisarBase = []
     if (buscado.match === 'familia') aRevisarBase.push('¿Cuál de estos es?')
@@ -288,6 +296,7 @@ function interpretarSegmento(original, cat) {
         presentacion: p.presentacion || previo.presentacion || null,
         peso_kg: p.peso || grp.pesoPrevio || null,
         preferido: !!(p.preferido || previo.preferido),
+        estrellas: p.estrellas || previo.estrellas || (p.preferido || previo.preferido ? 3 : null),
         calidad: [...p.calidad, ...previo.calidad].filter((v, i, a) => a.indexOf(v) === i).join(' ') || null,
         observacion: p.obs && p.obs.length ? p.obs.join(' ') : null,
         a_revisar: motivos.length > 0,
